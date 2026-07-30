@@ -483,9 +483,28 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                 }
 
                 // 3. Fetch Historical Logs
+                // const logsRes = await strategyApi.getLogs();
+                // if (logsRes) {
+                //     setLogs(logsRes.map((l: any) => ({ time: l.time, msg: l.msg })));
+                // }
+
                 const logsRes = await strategyApi.getLogs();
                 if (logsRes) {
-                    setLogs(logsRes.map((l: any) => ({ time: l.time, msg: l.msg })));
+                    setLogs(
+                        logsRes.map((l: any) => ({
+                            time: new Date(l.created_at).toLocaleString('en-IN', {
+                                timeZone: 'Asia/Kolkata',
+                                day: '2-digit',
+                                month: '2-digit',
+                                year: 'numeric',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                                second: '2-digit',
+                                hour12: false
+                            }),
+                            msg: l.msg
+                        }))
+                    );
                 }
 
                 // 4. Fetch NIFTY Spot - Moved to IndicesWidget
@@ -640,7 +659,7 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
         const interval = setInterval(fetchIntradayPnl, 60000);
         return () => clearInterval(interval);
     }, []);
-    
+
     useEffect(() => {
     if (activeTab === 'logs') {
         console.log("Logs:", logs);
