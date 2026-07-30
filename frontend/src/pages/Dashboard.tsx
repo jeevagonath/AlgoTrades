@@ -640,6 +640,12 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
         const interval = setInterval(fetchIntradayPnl, 60000);
         return () => clearInterval(interval);
     }, []);
+    
+    useEffect(() => {
+    if (activeTab === 'logs') {
+        console.log("Logs:", logs);
+    }
+}, [logs, activeTab]);
 
     // Fetch daily P&L data when pnl tab is active or date filter changes
     useEffect(() => {
