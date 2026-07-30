@@ -149,7 +149,7 @@ class StrategyEngine {
             const { data: sessionData } = await db.getSession();
             if (sessionData && sessionData.uid) {
                 this.cachedUid = sessionData.uid;
-                this.addLog(`🔑 [System] Cached UID for DB operations: ${this.cachedUid}`);
+                //this.addLog(`🔑 [System] Cached UID for DB operations: ${this.cachedUid}`);
             }
 
             if (savedState) {
@@ -205,7 +205,7 @@ class StrategyEngine {
                             const quote: any = await shoonya.getQuotes('NFO', String(leg.token));
                             if (quote && quote.lp) {
                                 leg.ltp = parseFloat(quote.lp);
-                                this.addLog(`✅[Price] ${leg.symbol}: LTP =₹${quote.lp}, Entry =₹${leg.entryPrice} `);
+                                //this.addLog(`✅[Price] ${leg.symbol}: LTP =₹${quote.lp}, Entry =₹${leg.entryPrice} `);
                             }
                         } catch (quoteErr) {
                             console.error(`[Strategy] GetQuote Error for ${leg.symbol}: `, quoteErr);
@@ -702,7 +702,7 @@ class StrategyEngine {
             const manualExpiries = await db.getManualExpiries();
 
             if (manualExpiries && manualExpiries.length > 0) {
-                this.addLog(`[Strategy] Using ${manualExpiries.length} manual expiries from database`);
+                //this.addLog(`[Strategy] Using ${manualExpiries.length} manual expiries from database`);
                 return manualExpiries;
             }
 
@@ -1390,7 +1390,7 @@ class StrategyEngine {
                 try {
                     await db.syncPositions(this.state.selectedStrikes);
                     await this.syncToDb(true);
-                    this.addLog('💾 [System] Hourly position sync completed');
+                    //this.addLog('💾 [System] Hourly position sync completed');
                 } catch (err) {
                     console.error('[Strategy] Hourly position sync failed:', err);
                 }
