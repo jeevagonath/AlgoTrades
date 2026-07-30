@@ -492,7 +492,7 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                 if (logsRes) {
                     setLogs(
                         logsRes.map((l: any) => ({
-                            time: new Date(l.created_at).toLocaleString('en-IN', {
+                            time: new Date(l.created_at).toLocaleString('en-GB', {
                                 timeZone: 'Asia/Kolkata',
                                 day: '2-digit',
                                 month: '2-digit',
