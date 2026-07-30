@@ -660,12 +660,6 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
         return () => clearInterval(interval);
     }, []);
 
-    useEffect(() => {
-    if (activeTab === 'logs') {
-        console.log("Logs:", logs);
-    }
-}, [logs, activeTab]);
-
     // Fetch daily P&L data when pnl tab is active or date filter changes
     useEffect(() => {
         if (activeTab === 'pnl') {
