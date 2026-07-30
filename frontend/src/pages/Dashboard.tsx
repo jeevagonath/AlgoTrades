@@ -1661,7 +1661,15 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                                                         </div>
                                                     </div>
                                                     <div className="text-[9px] font-mono opacity-50 whitespace-nowrap tabular-nums">
-                                                        {new Date(alert.created_at).toLocaleTimeString('en-IN', { hour12: false })}
+                                                        {new Date(alert.created_at).toLocaleString('en-IN', {
+                                                                day: '2-digit',
+                                                                month: '2-digit',
+                                                                year: 'numeric',
+                                                                hour: '2-digit',
+                                                                minute: '2-digit',
+                                                                second: '2-digit',
+                                                                hour12: false
+                                                                })}
                                                     </div>
                                                 </div>
                                             );
