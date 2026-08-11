@@ -7,6 +7,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { nseService } from './nse.service';
 import cron from 'node-cron';
+import { getCurrentWeekExpiry, getNextWeeklyExpiry } from './strategy.expiry';
 
 interface LegState {
     token: string;
@@ -389,9 +390,14 @@ class StrategyEngine {
 
     private schedulers: any[] = [];
 
+    // Helper: Get current week expiry for expiry-day logic.
+    private getCurrentWeekExpiry(expiries: string[]): string {
+        return getCurrentWeekExpiry(expiries);
+    }
+
     // Helper: Get trading expiry (always next week = 2nd in list)
     private getTradingExpiry(expiries: string[]): string {
-        return expiries[1] || expiries[0];
+        return getNextWeeklyExpiry(expiries);
     }
 
     // Helper: Parse expiry date string (e.g., "09-JAN-2026") to Date
@@ -457,7 +463,7 @@ class StrategyEngine {
     private async isExpiryDay(): Promise<boolean> {
         const expiries = await this.getAvailableExpiries();
         if (expiries.length === 0) return false;
-        const currentExpiry = expiries[0]; // First expiry = current week
+        const currentExpiry = this.getCurrentWeekExpiry(expiries);
         return this.isToday(currentExpiry);
     }
 
@@ -698,16 +704,26 @@ class StrategyEngine {
 
     public async getAvailableExpiries() {
         try {
-            // Use manual expiries from database
-            const manualExpiries = await db.getManualExpiries();
+            // Prefer the latest NSE data so target expiry follows the live chain.
+            const liveExpiries = await nseService.getExpiries('NIFTY');
+            if (liveExpiries && liveExpiries.length > 0) {
+                const normalized = liveExpiries
+                    .map((value: string) => value?.trim().toUpperCase())
+                    .filter((value: string) => Boolean(value));
 
+                if (normalized.length > 0) {
+                    return normalized;
+                }
+            }
+
+            // Fallback to manual expiries from database if NSE data is unavailable.
+            const manualExpiries = await db.getManualExpiries();
             if (manualExpiries && manualExpiries.length > 0) {
-                //this.addLog(`[Strategy] Using ${manualExpiries.length} manual expiries from database`);
                 return manualExpiries;
             }
 
-            console.error('[Strategy] No manual expiries found in database!');
-            this.addLog('⚠️ [Strategy] No manual expiries found! Please check Settings.');
+            console.error('[Strategy] No expiries found from NSE or database.');
+            this.addLog('⚠️ [Strategy] No expiries found from NSE or database.');
             console.warn('[Strategy] Please add expiry dates in Settings → Manual Expiry Dates');
             return [];
         } catch (e) {
@@ -756,15 +772,18 @@ class StrategyEngine {
             }
 
             // 2. Determine Target Expiry
-            // If explicit expiry provided (e.g. during re-entry), use it.
-            // Otherwise, default to NEXT WEEK's expiry.
+            // If explicit expiry provided, use it. Otherwise, default to the next weekly expiry.
             let targetExpiry = expiryDate;
 
             if (!targetExpiry) {
                 targetExpiry = this.getTradingExpiry(expiries);
-                this.addLog(`🎯 Auto - selecting NEXT WEEK expiry: ${targetExpiry}`);
+                this.addLog(`🎯 Auto - selecting NEXT WEEK expiry: ${targetExpiry} from ${expiries.join(', ')}`);
             } else {
-                this.addLog(`♻️[Re - Entry] Using PREVIOUS expiry: ${targetExpiry}`);
+                this.addLog(`♻️ [Re-Entry] Using supplied expiry: ${targetExpiry}`);
+            }
+
+            if (!targetExpiry) {
+                throw new Error(`Cannot select strikes because no target expiry is available from expiries: ${expiries.join(', ')}`);
             }
 
             // Send Telegram notification
@@ -1997,7 +2016,7 @@ class StrategyEngine {
 
             const expiries = await this.getAvailableExpiries();
             if (expiries.length === 0) return false;
-            const currentExpiry = expiries[0]; // First expiry = current week
+            const currentExpiry = this.getCurrentWeekExpiry(expiries);
 
             // We use standard strategy selection logic because spot price might have changed
             // BUT we enforce the extracted expiry date if available
