@@ -379,6 +379,18 @@ class ShoonyaService {
                         // console.log('[Shoonya] Nifty Spot Tick:', tick.lp);
                     }
 
+                    // Debug: log raw ticks when token is pending subscription or appears suspicious
+                    try {
+                        const tokenStr = String(tick.tk);
+                        const lpNum = parseFloat(tick.lp);
+                        const isPending = Array.isArray(this.pendingSubscriptions) && this.pendingSubscriptions.some((t: string) => t.endsWith(`|${tokenStr}`));
+                        if (isPending || (!isNaN(lpNum) && lpNum > 5000)) {
+                            console.log(`[Shoonya] Raw tick tk=${tokenStr} lp=${tick.lp} pending=${isPending}`);
+                        }
+                    } catch (e) {
+                        // ignore logging errors
+                    }
+
                     this.tickListeners.forEach(cb => cb(tick));
                     // Also emit globally for UI convenience
                     socketService.emit('tick', tick);

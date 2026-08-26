@@ -30,6 +30,13 @@ class SocketService {
             }
         });
 
+        // Debug: log receipt of price_update frames for troubleshooting LTP updates
+        this.socket.on('price_update', (data: any) => {
+            try {
+                console.log(`[SocketClient] Received price_update token=${data?.token} ltp=${data?.ltp}`);
+            } catch (e) { /* ignore */ }
+        });
+
         this.socket.on('disconnect', () => {
             console.log('[Socket] Disconnected');
             this.isConnected = false;
