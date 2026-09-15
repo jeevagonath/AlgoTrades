@@ -383,6 +383,20 @@ export async function strategyRoutes(app: FastifyInstance) {
                     };
                 });
 
+                // Shoonya may omit rejected requests from its order book. Include
+                // locally persisted rejections so failed live attempts remain visible.
+                const rejectedOrders = await db.getRejectedOrders();
+                orders.push(...rejectedOrders.map((o: any) => ({
+                    symbol: o.symbol || 'Unknown',
+                    side: o.side || 'UNKNOWN',
+                    price: o.price || 0,
+                    quantity: o.quantity || 0,
+                    status: o.status || 'REJECTED',
+                    action: o.action || 'ENTRY',
+                    order_type: o.order_type || 'REAL',
+                    created_at: o.created_at
+                })));
+
                 //console.log('[Routes] GET /orders - Sorting orders...');
                 orders.sort((a: any, b: any) => {
                     const timeA = new Date(a.created_at).getTime();

@@ -1076,6 +1076,15 @@ class StrategyEngine {
             const hasMargin = await this.checkMargin(this.state.selectedStrikes);
             // Only fail if NOT virtual and check failed
             if (!this.state.isVirtual && !hasMargin) {
+                for (const leg of this.state.selectedStrikes) {
+                    await db.logOrder({
+                        ...leg,
+                        price: leg.entryPrice || 0,
+                        status: 'REJECTED',
+                        isVirtual: false,
+                        action: 'ENTRY'
+                    }, this.getUid());
+                }
                 return { status: 'failed', reason: 'Insufficient Margin' };
             }
         }
@@ -1372,6 +1381,17 @@ class StrategyEngine {
                     throw new Error(`Order failed: ${result.emsg || 'Unknown error'}`);
                 }
             } catch (err: any) {
+                try {
+                    await db.logOrder({
+                        ...leg,
+                        price: leg.entryPrice || 0,
+                        status: 'REJECTED',
+                        isVirtual: false,
+                        action: 'ENTRY'
+                    }, this.getUid());
+                } catch (logError) {
+                    console.error('Failed to persist rejected live order:', logError);
+                }
                 this.addLog(`[ERROR] Failed to place ${leg.side} ${leg.symbol}: ${err.message}`);
                 telegramService.sendMessage(`❌ <b>Order Failed</b>\n${leg.side} ${leg.symbol}\nError: ${err.message}`);
                 throw err;

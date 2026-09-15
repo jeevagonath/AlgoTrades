@@ -155,6 +155,22 @@ export const db = {
         }));
     },
 
+    async getRejectedOrders() {
+        const { data, error } = await supabase
+            .from('order_book')
+            .select('*')
+            .eq('order_type', 'REAL')
+            .eq('status', 'REJECTED')
+            .order('created_at', { ascending: false })
+            .limit(100);
+        if (error) console.error('Supabase Rejected Orders Load Error:', error);
+        return (data || []).map(o => ({
+            ...o,
+            token: o.instrument_token,
+            action: o.order_action || 'ENTRY'
+        }));
+    },
+
     async addLog(msg: string, uid?: string) {
         const time = new Date().toLocaleTimeString('en-GB', { hour12: false });
         const { error } = await supabase
