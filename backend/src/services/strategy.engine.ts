@@ -1,4 +1,3 @@
-
 import { shoonya } from './shoonya.service';
 import { db } from './supabase.service';
 import { socketService } from './socket.service';
@@ -978,7 +977,7 @@ class StrategyEngine {
                 prc: (leg.entryPrice || 0).toString(),
                 prd: 'M',
                 trantype: leg.side === 'BUY' ? 'B' : 'S',
-                prctyp: 'MKT'
+                prctyp: 'LMT'
             }));
 
             if (orders.length === 0) return true;
@@ -1228,10 +1227,10 @@ class StrategyEngine {
                 tradingsymbol: leg.symbol,
                 quantity: leg.quantity.toString(),
                 discloseqty: '0',
-                price: '0',
+                price: ((leg.ltp && leg.ltp > 0) ? leg.ltp : leg.entryPrice).toFixed(2),
                 product_type: 'M',
                 buy_or_sell: leg.side === 'BUY' ? 'S' : 'B', // Reverse
-                price_type: 'MKT',
+                price_type: 'LMT',
                 retention: 'DAY',
                 remarks: 'TEST_EXIT_ORDER'
             };
@@ -1255,9 +1254,7 @@ class StrategyEngine {
                 dscqty: exitOrder.discloseqty,
                 prctyp: exitOrder.price_type,
                 prc: exitOrder.price,
-                trgprc: '0',
                 ret: exitOrder.retention,
-                remarks: exitOrder.remarks
             });
 
             const payload = `jData=${jData}&jKey=${jKey}`;
@@ -1274,17 +1271,25 @@ class StrategyEngine {
 
     private async executeLeg(leg: LegState, isDryRun: boolean = false) {
 
+        // Determine limit price value: prefer entryPrice, fallback to live LTP, reject if none
+        const limitPriceValue = (leg.entryPrice && leg.entryPrice > 0)
+            ? leg.entryPrice
+            : (leg.ltp && leg.ltp > 0 ? leg.ltp : 0);
+
+        if (!isDryRun && limitPriceValue <= 0) {
+            throw new Error(`Cannot place ${leg.symbol}: no valid positive limit price available`);
+        }
+
         // Construct Order Params - Compatible with RestApi.place_order wrapper
         const orderParams = {
             exchange: 'NFO',
             tradingsymbol: leg.symbol,
             quantity: leg.quantity.toString(),
             discloseqty: '0',
-            price: '0',
+            price: limitPriceValue.toFixed(2),
             product_type: 'M',
             buy_or_sell: leg.side === 'BUY' ? 'B' : 'S',
-            price_type: 'MKT',
-            trigger_price: '0',
+            price_type: 'LMT',
             retention: 'DAY',
             remarks: isDryRun ? 'TEST_PLACE_ORDER' : 'STRATEGY_ENTRY'
         };
@@ -1313,7 +1318,6 @@ class StrategyEngine {
                 dscqty: orderParams.discloseqty,
                 prctyp: orderParams.price_type,
                 prc: orderParams.price,
-                trgprc: orderParams.trigger_price,
                 ret: orderParams.retention,
                 remarks: orderParams.remarks
             });
@@ -1643,6 +1647,12 @@ class StrategyEngine {
         // This prevents false exits from string-type prices or bad WebSocket data
         const PNL_SANITY_LIMIT = 500000;
         if (Math.abs(totalPnL) > PNL_SANITY_LIMIT) {
+
+
+
+
+
+
             console.warn(`[PnL] ⚠️ Sanity cap: totalPnL = ₹${totalPnL.toFixed(2)} exceeds ±₹5L. Discarding entirely.`);
             return; // Don't update state.pnl at all — no exit trigger, no peak update
         }
@@ -1752,16 +1762,22 @@ class StrategyEngine {
                 const exitSide = leg.side === 'BUY' ? 'SELL' : 'BUY';
                 if (!this.state.isVirtual) {
                     try {
+                        const limitPriceValue = (leg.ltp && leg.ltp > 0)
+                            ? leg.ltp
+                            : leg.entryPrice;
+                        if (!limitPriceValue || limitPriceValue <= 0) {
+                            throw new Error(`Cannot exit ${leg.symbol}: no valid positive limit price available`);
+                        }
+
                         const exitOrder = {
                             exchange: 'NFO',
                             tradingsymbol: leg.symbol,
                             quantity: leg.quantity.toString(),
                             discloseqty: '0',
-                            price: '0',
+                            price: limitPriceValue.toFixed(2),
                             product_type: 'M',
                             buy_or_sell: exitSide === 'BUY' ? 'B' : 'S',
-                            price_type: 'MKT',
-                            trigger_price: '0',
+                            price_type: 'LMT',
                             retention: 'DAY',
                             remarks: `EXIT_${reason.replace(/\s+/g, '_').toUpperCase()}`.substring(0, 20) // Truncate if needed
                         };
@@ -2211,7 +2227,7 @@ class StrategyEngine {
                     prc: (leg.entryPrice || 0).toString(),
                     prd: 'M',
                     trantype: leg.side === 'BUY' ? 'B' : 'S',
-                    prctyp: 'MKT'
+                    prctyp: 'LMT'
                 }));
 
                 const primaryOrder = orders[0];

@@ -387,7 +387,8 @@ var NorenRestApi = function (params) {
     else
       values["ret"] = 'DAY';
 
-    if (order.trigger_price !== undefined)
+
+    if (order.price_type === 'SL-LMT' && order.trigger_price !== undefined)
       values["trgprc"] = order.trigger_price.toString();
 
     if (order.amo !== undefined)
@@ -491,7 +492,7 @@ var NorenRestApi = function (params) {
     values["norenordno"] = orderno;
     values["prd"] = product_type;
 
-    let reply = post_request("exitorder", values, self.__susertoken);
+    let reply = post_request("exit_order", values, self.__susertoken);
     return reply;
   };
   /**
