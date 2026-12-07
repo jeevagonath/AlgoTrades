@@ -12,7 +12,12 @@ class ShoonyaService {
     private wsConnecting: boolean = false;
     private isSocketConnected: boolean = false;
     private pendingSubscriptions: string[] = [];
+    private activeSubscriptions: Set<string> = new Set();
     private dailyStopTimer: NodeJS.Timeout | null = null;
+    private dailyStartTimer: NodeJS.Timeout | null = null;
+    private reconnectTimer: NodeJS.Timeout | null = null;
+    private reconnectDelay: number = 1000;
+    private intentionalStop: boolean = false;
 
     constructor() {
         this.api = new Api({});
@@ -54,7 +59,9 @@ class ShoonyaService {
                 .then(async (res: any) => {
                     //console.log('[Shoonya] login response:', JSON.stringify(res, null, 2));
                     if (res.stat === 'Ok') {
+                        this.intentionalStop = false;
                         this.session = res;
+                        this.scheduleMarketLifecycle();
                         // Save session to database for persistence
                         await db.saveSession({
                             uid: credentials.userid,
@@ -130,6 +137,7 @@ class ShoonyaService {
                         //     console.error('[Shoonya] QuickAuth after GenAcsTok failed:', err);
                         // }
 
+                        this.intentionalStop = false;
                         this.session = sessionData;
                         this.api.setSessionDetails(sessionData);
                         // Persist session to Supabase
@@ -181,6 +189,7 @@ class ShoonyaService {
             // Stop WebSocket and clear timers to prevent heartbeat logs after logout
             this.stopWebSocket();
             this.clearDailyStopTimer();
+            this.clearDailyLifecycleTimers();
             // Call API logout
             if (this.api.logout) {
                 await this.api.logout();
@@ -197,12 +206,16 @@ class ShoonyaService {
 
     private stopWebSocket() {
         try {
+            this.intentionalStop = true;
+            if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+            this.reconnectTimer = null;
             if (this.api && this.api.stop_websocket) {
                 this.api.stop_websocket();
             }
             this.wsStarted = false;
+            this.wsConnecting = false;
             this.isSocketConnected = false;
-            console.log('[Shoonya] WebSocket stopped.');
+            console.log('[Shoonya] WebSocket stopped intentionally.');
         } catch (err) {
             console.error('[Shoonya] stopWebSocket error:', err);
         }
@@ -216,33 +229,105 @@ class ShoonyaService {
     }
 
     private stopWebSocketAt4pm() {
-        if (this.wsStarted) {
-            console.log('[Shoonya] Auto-stopping WebSocket at 4pm');
-            this.stopWebSocket();
-        }
+        console.log('[Shoonya] Auto-stopping WebSocket at 4pm (weekdays).');
+        this.stopWebSocket();
     }
 
-    private scheduleNextDaily4pmStop() {
-        const now = new Date();
-        const next4pm = new Date(now);
-        next4pm.setHours(16, 0, 0, 0);
-        if (next4pm <= now) {
-            next4pm.setDate(next4pm.getDate() + 1);
+    private async startWebSocketAt9am() {
+        const india = this.getIndiaNowParts();
+        if (!['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].includes(india.weekday)) return;
+        this.intentionalStop = false;
+        if (!this.shouldRunMarketWebSocket()) return;
+        console.log('[Shoonya] Starting WebSocket for market hours (9 AM–4 PM IST).');
+        await this.startWebSocket();
+    }
+
+    private scheduleMarketLifecycle() {
+        this.clearDailyLifecycleTimers();
+
+        const india = this.getIndiaNowParts();
+        const isWeekday = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].includes(india.weekday);
+
+        if (isWeekday) {
+            const startAt = this.getNextIndiaTime(9, 0);
+            const delayToStart = Math.max(0, startAt.getTime() - Date.now());
+            this.dailyStartTimer = setTimeout(() => {
+                this.startWebSocketAt9am();
+                this.scheduleMarketLifecycle();
+            }, delayToStart);
+
+            const stopAt = this.getNextIndiaTime(16, 0);
+            const delayToStop = Math.max(0, stopAt.getTime() - Date.now());
+            this.dailyStopTimer = setTimeout(() => {
+                this.stopWebSocketAt4pm();
+                this.scheduleMarketLifecycle();
+            }, delayToStop);
+
+            console.log(`[Shoonya] Market WebSocket schedule: start=${startAt.toISOString()}, stop=${stopAt.toISOString()} (IST)`);
         }
-        const delay = next4pm.getTime() - now.getTime();
-        console.log(`[Shoonya] Next WebSocket stop scheduled at ${next4pm.toISOString()} (in ${Math.round(delay / 1000)}s)`);
-        this.dailyStopTimer = setTimeout(() => {
-            this.stopWebSocketAt4pm();
-            this.scheduleNextDaily4pmStop();
-        }, delay);
+
+        if (this.shouldRunMarketWebSocket()) {
+            this.intentionalStop = false;
+            void this.startWebSocket();
+        }
     }
 
     private setupDaily4pmStop() {
-        const now = new Date();
-        if (now.getHours() >= 16) {
-            this.stopWebSocketAt4pm();
+        this.scheduleMarketLifecycle();
+    }
+
+    private getIndiaNowParts() {
+        const parts = new Intl.DateTimeFormat('en-GB', {
+            timeZone: 'Asia/Kolkata',
+            weekday: 'short',
+            year: 'numeric',
+            month: 'numeric',
+            day: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+            hour12: false
+        }).formatToParts(new Date());
+        const value = (type: string) => parts.find(p => p.type === type)?.value || '';
+        return {
+            weekday: value('weekday'),
+            year: Number(value('year')),
+            month: Number(value('month')),
+            day: Number(value('day')),
+            hour: Number(value('hour')),
+            minute: Number(value('minute')),
+            second: Number(value('second'))
+        };
+    }
+
+    private shouldRunMarketWebSocket(): boolean {
+        if (this.intentionalStop) return false;
+        const now = this.getIndiaNowParts();
+        if (!['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].includes(now.weekday)) return false;
+        const minutes = now.hour * 60 + now.minute;
+        return minutes >= (9 * 60) && minutes < (16 * 60);
+    }
+
+    private getNextIndiaTime(hour: number, minute: number = 0): Date {
+        const now = this.getIndiaNowParts();
+        let target = new Date(Date.UTC(now.year, now.month - 1, now.day, hour - 5, minute - 30));
+
+        while (true) {
+            const indiaTarget = new Intl.DateTimeFormat('en-US', {
+                timeZone: 'Asia/Kolkata', weekday: 'short'
+            }).format(target);
+            if (['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].includes(indiaTarget) && target.getTime() > Date.now()) {
+                return target;
+            }
+            target = new Date(target.getTime() + 24 * 60 * 60 * 1000);
         }
-        this.scheduleNextDaily4pmStop();
+    }
+
+    private clearDailyLifecycleTimers() {
+        if (this.dailyStopTimer) clearTimeout(this.dailyStopTimer);
+        if (this.dailyStartTimer) clearTimeout(this.dailyStartTimer);
+        this.dailyStopTimer = null;
+        this.dailyStartTimer = null;
     }
 
     async searchScrip(exchange: string, searchtext: string) {
@@ -316,6 +401,12 @@ class ShoonyaService {
             if (onTick) this.tickListeners.push(onTick);
             if (onOrder) this.orderListeners.push(onOrder);
 
+            if (!this.shouldRunMarketWebSocket()) {
+                console.log('[Shoonya] WebSocket start skipped outside weekday 9 AM–4 PM IST market hours.');
+                resolve();
+                return;
+            }
+
             if (this.wsStarted || this.wsConnecting) {
                 resolve();
                 return;
@@ -359,6 +450,19 @@ class ShoonyaService {
                         this.pendingSubscriptions = [];
                     }
 
+                    // Restore subscriptions after reconnect
+                    const subscriptionsToRestore = Array.from(this.activeSubscriptions);
+                    if (this.pendingSubscriptions.length > 0) {
+                        subscriptionsToRestore.push(...this.pendingSubscriptions);
+                    }
+                    if (subscriptionsToRestore.length > 0) {
+                        const uniqueSubscriptions = Array.from(new Set(subscriptionsToRestore));
+                        console.log(`[Shoonya] Restoring ${uniqueSubscriptions.length} WebSocket subscriptions...`);
+                        this.api.subscribe(uniqueSubscriptions);
+                        uniqueSubscriptions.forEach(token => this.activeSubscriptions.add(token));
+                        this.pendingSubscriptions = [];
+                    }
+
                     resolve();
                 },
                 socket_close: () => {
@@ -373,6 +477,7 @@ class ShoonyaService {
                     this.wsConnecting = false;
                     console.error('[Shoonya] WebSocket error');
                 },
+                shouldReconnect: () => this.shouldRunMarketWebSocket(),
                 quote: (tick: any) => {
                     // Log only important ticks to avoid flooding
                     if (tick.tk === '26000') {
@@ -416,6 +521,7 @@ class ShoonyaService {
     }
 
     subscribe(tokens: string[]) {
+        tokens.forEach(token => this.activeSubscriptions.add(token));
         if (!this.wsStarted) {
             //console.log('[Shoonya] Subscribe called but WS not started. Initializing...');
             this.startWebSocket();

@@ -7,6 +7,10 @@ let WebSocketClient = function (cred) {
      let url = cred && cred.url;
      let timeout = API.heartbeat || 3000;
      let hbInterval = null;
+     let reconnectTimer = null;
+     let reconnectDelay = 1000;
+     let intentionalClose = false;
+     let reconnectAttempts = 0;
      let triggers = {
           open: [],
           quote: [],
@@ -29,6 +33,7 @@ let WebSocketClient = function (cred) {
      this.connect = function (params, callbacks) {
           return new Promise((resolve, reject) => {
                if (!url) return reject(new Error('url is missing'));
+               intentionalClose = false;
                console.log(url);
 
                // attach callbacks
@@ -61,6 +66,7 @@ let WebSocketClient = function (cred) {
                     if (result.t === 'ck' || result.t === 'ak') {
                          console.log('[Shoonya WS] Connect Acknowledgement:', result);
                          trigger('open', [result]);
+                         reconnectAttempts = 0; // Reset reconnect attempts on successful connection
                     }
                     if (result.t === 'tk' || result.t === 'tf' || result.t === 'dk' || result.t === 'df') {
                          trigger('quote', [result]);
@@ -73,23 +79,39 @@ let WebSocketClient = function (cred) {
                ws.on('error', function (err) {
                     console.log('error::', err);
                     trigger('error', [err]);
-                    // attempt reconnect after short delay
-                    setTimeout(() => {
-                         try { self.connect(params, callbacks).catch(() => { }); } catch (e) { }
-                    }, 1000);
                     reject(err);
                });
 
                ws.on('close', function (code, reason) {
                     console.log('Socket closed', code, reason && reason.toString());
                     if (hbInterval) clearInterval(hbInterval);
+                    hbInterval = null;
                     trigger('close', [{ code, reason: reason && reason.toString() }]);
+
+                    const shouldReconnect = typeof callbacks.shouldReconnect === 'function'
+                         ? callbacks.shouldReconnect()
+                         : true;
+
+                    if (!intentionalClose && shouldReconnect) {
+                         if (reconnectTimer) clearTimeout(reconnectTimer);
+                         reconnectTimer = setTimeout(() => {
+                              reconnectAttempts++;
+                              reconnectDelay = Math.min(30000, reconnectDelay * 1.5);
+                              console.warn(`[Shoonya WS] Reconnecting (attempt ${reconnectAttempts})...`);
+                              self.connect(params, callbacks).catch(() => {});
+                         }, reconnectDelay);
+                    }
                });
           });
      };
 
      this.set_callbacks = function (callbacks) {
           if (!callbacks) return;
+          triggers.open = [];
+          triggers.close = [];
+          triggers.error = [];
+          triggers.quote = [];
+          triggers.order = [];
           if (callbacks.socket_open !== undefined) this.on('open', callbacks.socket_open);
           if (callbacks.socket_close !== undefined) this.on('close', callbacks.socket_close);
           if (callbacks.socket_error !== undefined) this.on('error', callbacks.socket_error);
@@ -107,6 +129,9 @@ let WebSocketClient = function (cred) {
      };
 
      this.close = function () {
+          intentionalClose = true;
+          if (reconnectTimer) clearTimeout(reconnectTimer);
+          reconnectTimer = null;
           try { if (hbInterval) clearInterval(hbInterval); } catch (e) { }
           try { if (ws) ws.close(); } catch (e) { }
      };
