@@ -490,10 +490,10 @@ class ShoonyaService {
                         const lpNum = parseFloat(tick.lp);
                         const isPending = Array.isArray(this.pendingSubscriptions) && this.pendingSubscriptions.some((t: string) => t.endsWith(`|${tokenStr}`));
                         if (isPending || (!isNaN(lpNum) && lpNum > 5000)) {
-                            console.log(`[Shoonya] Raw tick tk=${tokenStr} lp=${tick.lp} pending=${isPending}`);
+                            //console.log(`[Shoonya] Raw tick tk=${tokenStr} lp=${tick.lp} pending=${isPending}`);
                         }
                     } catch (e) {
-                        // ignore logging errors
+                        console.log(`[Shoonya] Error - Raw tick tk=${tick.tk} lp=${tick.lp} Error:`, e);
                     }
 
                     this.tickListeners.forEach(cb => cb(tick));

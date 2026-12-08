@@ -13,10 +13,10 @@ class SocketService {
             // Debug: log price_update emits to help trace LTP updates in UI
             try {
                 if (event === 'price_update' && data && (data.token || data.ltp !== undefined)) {
-                    console.log(`[SocketService] Emitting price_update token=${data.token} ltp=${data.ltp}`);
+                    //console.log(`[SocketService] Emitting price_update token=${data.token} ltp=${data.ltp}`);
                 }
             } catch (e) {
-                // swallow logging errors
+                console.log(`[SocketService] Error - Emitting price_update token=${data.token} ltp=${data.ltp} Error:`, e);
             }
 
             this.io.emit(event, data);
