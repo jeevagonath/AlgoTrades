@@ -899,6 +899,15 @@ class StrategyEngine {
 
             this.state.selectedStrikes = selectedLegs;
 
+            // A fresh position set must not inherit adjustment guards or timers
+            // from a previous trade that may have used the same option tokens.
+            this.state.monitoring = {
+                profitTime: 0,
+                lossTime: 0,
+                adjustments: {},
+                adjusted: {}
+            };
+
             // Reset peak values for new positions
             this.state.peakProfit = 0;
             this.state.peakLoss = 0;
