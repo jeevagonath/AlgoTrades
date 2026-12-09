@@ -74,6 +74,7 @@ export const db = {
         const existingMap = new Map(
             (existingPositions || []).map((p: any) => [p.instrument_token, p.created_at])
         );
+        const syncTimestamp = new Date().toISOString();
 
         // Clear old positions and insert new ones
         await supabase.from('positions').delete().neq('id', 0);
@@ -94,8 +95,7 @@ export const db = {
                         quantity: l.quantity,
                         tier: l.tier,
                         is_adjusted: l.isAdjusted || false,
-                        // Preserve original created_at if position existed before
-                        ...(existingCreatedAt && { created_at: existingCreatedAt })
+                        created_at: existingCreatedAt || syncTimestamp
                     };
                 }));
 

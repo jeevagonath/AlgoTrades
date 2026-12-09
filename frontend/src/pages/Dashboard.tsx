@@ -319,6 +319,19 @@ const TaskTimer = ({ taskText }: { taskText: string }) => {
 const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowApiDocs: () => void }) => {
     const { theme, toggleTheme } = useTheme();
     const [pnl, setPnl] = useState(0);
+
+    useEffect(() => {
+        const formattedPnl = Math.abs(pnl).toLocaleString('en-IN', {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2
+        });
+        document.title = `${pnl < 0 ? '-' : '+'}₹${formattedPnl} | AlgoTrades`;
+    }, [pnl]);
+
+    useEffect(() => () => {
+        document.title = 'AlgoTrades';
+    }, []);
+
     const [peakProfit, setPeakProfit] = useState(0);
     const [peakLoss, setPeakLoss] = useState(0);
     const [requiredMargin, setRequiredMargin] = useState(0);
