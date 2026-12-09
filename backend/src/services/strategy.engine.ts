@@ -7,6 +7,7 @@ import * as path from 'path';
 import { nseService } from './nse.service';
 import cron from 'node-cron';
 import { getCurrentWeekExpiry, getNextWeeklyExpiry } from './strategy.expiry';
+import { summarizeTradeBookFills, type TradeBookFill, type TradeFillSummary } from './tradebook.reconcile';
 
 interface LegState {
     token: string;
@@ -943,7 +944,9 @@ class StrategyEngine {
             }
 
             this.startMonitoring();
-            await db.syncPositions(selectedLegs, this.getUid());
+            if (this.state.isVirtual) {
+                await db.syncPositions(selectedLegs, this.getUid());
+            }
             await this.syncToDb(true);
 
             const ceLegs = selectedLegs.filter(l => l.type === 'CE').map(l => `${l.side} ${l.strike}`).join(', ');
@@ -1097,20 +1100,50 @@ class StrategyEngine {
             }
         }
 
+        const entryLegs = this.state.selectedStrikes.map(leg => ({ ...leg }));
+        const entryOrderIds = new Map<string, string>();
+        const entryOrderQuantities = new Map<string, number>();
+        let entryPositionsSynced = false;
+
         this.isPlacingOrder = true;
         try {
             const longs = this.state.selectedStrikes.filter(s => s.side === 'BUY');
             const shorts = this.state.selectedStrikes.filter(s => s.side === 'SELL');
 
-            for (const leg of longs) await this.executeLeg(leg, isDryRun);
-            for (const leg of shorts) await this.executeLeg(leg, isDryRun);
+            for (const leg of [...longs, ...shorts]) {
+                const orderId = await this.executeLeg(leg, isDryRun);
+                if (orderId) {
+                    entryOrderIds.set(String(leg.token), orderId);
+                    entryOrderQuantities.set(orderId, leg.quantity);
+                }
+            }
 
             if (!isDryRun) {
+                if (!this.state.isVirtual) {
+                    this.state.selectedStrikes = await this.reconcileEntryFills(
+                        entryLegs,
+                        entryOrderIds,
+                        entryOrderQuantities
+                    );
+                    await db.syncPositions(this.state.selectedStrikes, this.getUid());
+                    entryPositionsSynced = true;
+
+                    if (this.state.selectedStrikes.length < entryLegs.length) {
+                        this.addLog(`⚠️ [TradeBook] Confirmed fills for ${this.state.selectedStrikes.length}/${entryLegs.length} entry legs. Only filled quantities are being tracked.`);
+                    } else {
+                        this.addLog(`✅ [TradeBook] Reconciled ${this.state.selectedStrikes.length} live entry legs from broker fills.`);
+                    }
+                }
+
                 this.state.isTradePlaced = true;
-                this.state.isActive = true;
+                this.state.isActive = this.state.selectedStrikes.length > 0;
                 this.state.status = 'ENTRY_DONE';    // Transition to ENTRY_DONE
-                this.state.engineActivity = 'Entry Complete';
-                this.state.nextAction = 'Transitioning to Monitoring';
+                this.state.engineActivity = this.state.selectedStrikes.length > 0
+                    ? 'Entry Complete'
+                    : 'Orders Submitted - Awaiting Fills';
+                this.state.nextAction = this.state.selectedStrikes.length > 0
+                    ? 'Transitioning to Monitoring'
+                    : 'Review order status';
 
                 // Track position entry date for re-entry logic
                 const today = new Date().toISOString().split('T')[0]; // YYYY-MM-DD
@@ -1123,24 +1156,61 @@ class StrategyEngine {
                 //   - Re-entry path (executeReEntry → placeOrder):           isReEntryTrade is already true ✅
 
                 this.startMonitoring();
-                await db.syncPositions(this.state.selectedStrikes, this.getUid());
+                if (this.state.isVirtual) {
+                    await db.syncPositions(this.state.selectedStrikes, this.getUid());
+                }
                 await this.syncToDb(true);
 
-                telegramService.sendMessage(`🚀 <b>Trade Placed</b>\nAll 8 legs executed ${this.state.isVirtual ? 'virtually (VIRTUAL mode)' : 'as LIVE orders'} for Iron Condor.`);
+                telegramService.sendMessage(
+                    this.state.isVirtual
+                        ? '🚀 <b>Trade Placed</b>\nAll 8 legs executed virtually for Iron Condor.'
+                        : `🚀 <b>Live Entry Reconciled</b>\n${this.state.selectedStrikes.length} position legs confirmed from Shoonya TradeBook.`
+                );
 
                 // Auto-transition to ACTIVE after a short delay for verification
-                setTimeout(async () => {
-                    this.state.status = 'ACTIVE';
-                    this.state.engineActivity = 'Monitoring Iron Condor';
-                    this.state.nextAction = 'Next Weekly Expiry Roll';
-                    await this.syncToDb(true);
-                    this.addLog('✅ [System] Verify Complete: Engine is now ACTIVE.');
-                }, 5000);
+                if (this.state.selectedStrikes.length > 0) {
+                    setTimeout(async () => {
+                        this.state.status = 'ACTIVE';
+                        this.state.engineActivity = 'Monitoring Iron Condor';
+                        this.state.nextAction = 'Next Weekly Expiry Roll';
+                        await this.syncToDb(true);
+                        this.addLog('✅ [System] Verify Complete: Engine is now ACTIVE.');
+                    }, 5000);
+                } else {
+                    this.addLog('⚠️ [TradeBook] No live fills confirmed yet. Check the broker order book for pending orders.');
+                }
             }
 
             return { status: 'success' };
         } catch (err) {
             console.error('Failure during sequence placement:', err);
+            if (!isDryRun && !this.state.isVirtual && !entryPositionsSynced) {
+                try {
+                    this.state.selectedStrikes = await this.reconcileEntryFills(
+                        entryLegs,
+                        entryOrderIds,
+                        entryOrderQuantities
+                    );
+                    await db.syncPositions(this.state.selectedStrikes, this.getUid());
+                    entryPositionsSynced = true;
+                    this.state.isTradePlaced = entryOrderQuantities.size > 0;
+                    this.state.isActive = false;
+                    this.state.status = this.state.selectedStrikes.length > 0 ? 'FORCE_EXITED' : 'IDLE';
+                    this.state.engineActivity = 'Entry Failed or Partially Filled';
+                    this.state.nextAction = this.state.selectedStrikes.length > 0
+                        ? 'Use Kill Switch to close confirmed live positions'
+                        : 'Review broker order status';
+                    await this.syncToDb(true);
+                } catch (reconcileError: any) {
+                    this.state.selectedStrikes = [];
+                    this.state.isActive = false;
+                    this.state.status = 'FORCE_EXITED';
+                    this.state.engineActivity = 'TradeBook Reconciliation Failed';
+                    this.state.nextAction = 'Verify live orders with broker before continuing';
+                    this.addLog(`❌ [TradeBook] Entry reconciliation failed: ${reconcileError.message}`);
+                    await this.syncToDb(true);
+                }
+            }
             throw err;
         } finally {
             this.isPlacingOrder = false;
@@ -1278,7 +1348,80 @@ class StrategyEngine {
     }
 
 
-    private async executeLeg(leg: LegState, isDryRun: boolean = false) {
+    private async getTradeBookFillSummaries(orderQuantities: Map<string, number>) {
+        const orderIds = Array.from(orderQuantities.keys());
+        const summaries = new Map<string, TradeFillSummary>();
+        if (orderIds.length === 0) return summaries;
+
+        for (let attempt = 0; attempt < 5; attempt++) {
+            const tradeBook = await shoonya.getTradeBook() as TradeBookFill[];
+            const groupedFills = new Map<string, TradeBookFill[]>();
+
+            for (const fill of tradeBook) {
+                const orderId = String(fill.norenordno || '');
+                if (!orderQuantities.has(orderId)) continue;
+                const orderFills = groupedFills.get(orderId) || [];
+                orderFills.push(fill);
+                groupedFills.set(orderId, orderFills);
+            }
+
+            summaries.clear();
+            for (const [orderId, fills] of groupedFills) {
+                summaries.set(orderId, summarizeTradeBookFills(fills));
+            }
+
+            const allOrdersFullyFilled = orderIds.every(orderId => {
+                const summary = summaries.get(orderId);
+                return summary !== undefined && summary.quantity >= (orderQuantities.get(orderId) || 0);
+            });
+            if (allOrdersFullyFilled || attempt === 4) break;
+
+            await new Promise(resolve => setTimeout(resolve, 1000));
+        }
+
+        return summaries;
+    }
+
+    private async reconcileEntryFills(
+        legs: LegState[],
+        orderIdsByToken: Map<string, string>,
+        orderQuantities: Map<string, number>
+    ): Promise<LegState[]> {
+        const summaries = await this.getTradeBookFillSummaries(orderQuantities);
+        const reconciledLegs: LegState[] = [];
+
+        for (const leg of legs) {
+            const orderId = orderIdsByToken.get(String(leg.token));
+            const summary = orderId ? summaries.get(orderId) : undefined;
+            const filledQuantity = Math.min(leg.quantity, summary?.quantity || 0);
+            if (filledQuantity <= 0) continue;
+
+            reconciledLegs.push({
+                ...leg,
+                quantity: filledQuantity,
+                entryPrice: summary?.averagePrice || leg.entryPrice
+            });
+        }
+
+        return reconciledLegs;
+    }
+
+    private async reconcileRemainingPositions(
+        legs: LegState[],
+        exitOrderIdsByToken: Map<string, string>,
+        orderQuantities: Map<string, number>
+    ): Promise<LegState[]> {
+        const summaries = await this.getTradeBookFillSummaries(orderQuantities);
+
+        return legs.flatMap(leg => {
+            const orderId = exitOrderIdsByToken.get(String(leg.token));
+            const closedQuantity = Math.min(leg.quantity, orderId ? summaries.get(orderId)?.quantity || 0 : 0);
+            const remainingQuantity = leg.quantity - closedQuantity;
+            return remainingQuantity > 0 ? [{ ...leg, quantity: remainingQuantity }] : [];
+        });
+    }
+
+    private async executeLeg(leg: LegState, isDryRun: boolean = false): Promise<string | undefined> {
 
         // Determine limit price value: prefer entryPrice, fallback to live LTP, reject if none
         const limitPriceValue = (leg.entryPrice && leg.entryPrice > 0)
@@ -1357,6 +1500,10 @@ class StrategyEngine {
                 const result: any = await shoonya.placeOrder(orderParams);
 
                 if (result.stat === 'Ok') {
+                    if (!result.norenordno) {
+                        throw new Error(`Shoonya accepted ${leg.symbol} without returning an order ID`);
+                    }
+
                     let fillPrice = result.avgprc ? parseFloat(result.avgprc) : 0;
 
                     // Safety: if avgprc is missing or suspiciously looks like a spot price,
@@ -1382,14 +1529,15 @@ class StrategyEngine {
                     await db.logOrder({
                         ...leg,
                         price: fillPrice,
-                        status: 'COMPLETE',
+                        status: 'PLACED',
                         isVirtual: false,
                         orderId: result.norenordno,
                         action: 'ENTRY'
                     }, this.getUid());
 
-                    this.addLog(`[LIVE] ${leg.side} ${leg.symbol} @ ₹${fillPrice} | Order ID: ${result.norenordno}`);
-                    telegramService.sendMessage(`✅ <b>Order Filled</b>\n${leg.side} ${leg.symbol}\nPrice: ₹${fillPrice}\nQty: ${leg.quantity}\nOrder ID: ${result.norenordno}`);
+                    this.addLog(`[LIVE] Order accepted: ${leg.side} ${leg.symbol} @ ₹${fillPrice} | Order ID: ${result.norenordno}`);
+                    telegramService.sendMessage(`✅ <b>Order Accepted</b>\n${leg.side} ${leg.symbol}\nLimit price: ₹${fillPrice}\nQty: ${leg.quantity}\nOrder ID: ${result.norenordno}`);
+                    return String(result.norenordno);
                 } else {
                     throw new Error(`Order failed: ${result.emsg || 'Unknown error'}`);
                 }
@@ -1587,7 +1735,26 @@ class StrategyEngine {
                     }
                 }
 
-                await this.executeLeg(adjustmentLeg);
+                const orderId = await this.executeLeg(adjustmentLeg);
+                if (!this.state.isVirtual) {
+                    if (!orderId) {
+                        this.addLog(`⚠️ [TradeBook] No order ID returned for adjustment ${adjustmentLeg.symbol}; position was not added.`);
+                        return;
+                    }
+
+                    const orderQuantities = new Map([[orderId, adjustmentLeg.quantity]]);
+                    const summaries = await this.getTradeBookFillSummaries(orderQuantities);
+                    const fillSummary = summaries.get(orderId);
+                    const filledQuantity = Math.min(adjustmentLeg.quantity, fillSummary?.quantity || 0);
+                    if (filledQuantity <= 0) {
+                        this.addLog(`⚠️ [TradeBook] No fill confirmed yet for adjustment ${adjustmentLeg.symbol}; position was not added.`);
+                        return;
+                    }
+
+                    adjustmentLeg.quantity = filledQuantity;
+                    adjustmentLeg.entryPrice = fillSummary?.averagePrice || adjustmentLeg.entryPrice;
+                }
+
                 this.state.selectedStrikes.push(adjustmentLeg);
                 await db.syncPositions(this.state.selectedStrikes, this.getUid());
                 this.resubscribe();
@@ -1757,6 +1924,8 @@ class StrategyEngine {
         
         // Save original legs for history logging
         const originalLegs = [...this.state.selectedStrikes];
+        const exitOrderIdsByToken = new Map<string, string>();
+        const exitOrderQuantities = new Map<string, number>();
 
         // Clear active engine state
         this.state.selectedStrikes = [];
@@ -1795,13 +1964,18 @@ class StrategyEngine {
                         const res: any = await shoonya.placeOrder(exitOrder);
 
                         if (res && res.stat === 'Ok') {
+                            if (res.norenordno) {
+                                const orderId = String(res.norenordno);
+                                exitOrderIdsByToken.set(String(leg.token), orderId);
+                                exitOrderQuantities.set(orderId, leg.quantity);
+                            }
                             await db.logOrder({
                                 token: leg.token,
                                 symbol: leg.symbol,
                                 side: exitSide,
                                 price: 0,
                                 quantity: leg.quantity,
-                                status: 'COMPLETE',
+                                status: 'PLACED',
                                 isVirtual: false,
                                 orderId: res.norenordno,
                                 action: 'EXIT'
@@ -1847,6 +2021,43 @@ class StrategyEngine {
                     }, this.getUid());
                     this.addLog(`[VIRTUAL] Exited ${leg.symbol} (${exitSide})`);
                 }
+            }
+
+            if (!this.state.isVirtual) {
+                let remainingPositions = originalLegs;
+                try {
+                    remainingPositions = await this.reconcileRemainingPositions(
+                        originalLegs,
+                        exitOrderIdsByToken,
+                        exitOrderQuantities
+                    );
+                } catch (reconcileError: any) {
+                    this.addLog(`❌ [TradeBook] Exit reconciliation failed; preserving existing position quantities: ${reconcileError.message}`);
+                }
+
+                if (remainingPositions.length > 0) {
+                    this.state.selectedStrikes = remainingPositions;
+                    this.state.isActive = false;
+                    this.state.isTradePlaced = true;
+                    this.state.status = 'FORCE_EXITED';
+                    this.state.engineActivity = 'Live Positions Remain After Exit';
+                    this.state.nextAction = 'Use Kill Switch again to close remaining confirmed quantity';
+                    this.state.pnl = remainingPositions.reduce((total, leg) => {
+                        const currentPrice = leg.ltp > 0 ? leg.ltp : leg.entryPrice;
+                        const sideMultiplier = leg.side === 'BUY' ? 1 : -1;
+                        return total + (currentPrice - leg.entryPrice) * leg.quantity * sideMultiplier;
+                    }, 0);
+
+                    await db.syncPositions(remainingPositions, this.getUid());
+                    await this.syncToDb(true);
+                    this.addLog(`⚠️ [TradeBook] ${remainingPositions.length} live position leg(s) remain. Supabase was updated; re-entry is blocked until fully closed.`);
+                    telegramService.sendMessage(`⚠️ <b>Exit Incomplete</b>\n${remainingPositions.length} live position leg(s) remain. Check the broker and use Kill Switch again if needed.`);
+                    return;
+                }
+
+                this.state.selectedStrikes = [];
+                await db.syncPositions([], this.getUid());
+                this.addLog('✅ [TradeBook] Broker confirms all strategy positions are closed; Supabase positions cleared.');
             }
 
             // (already cleared above, isActive/isTradePlaced already set to false)
@@ -2120,6 +2331,10 @@ class StrategyEngine {
         // Only allow reset from FORCE_EXITED state
         if (this.state.status !== 'FORCE_EXITED') {
             throw new Error('Reset only allowed from FORCE_EXITED state');
+        }
+
+        if (!this.state.isVirtual && this.state.selectedStrikes.length > 0) {
+            throw new Error('Cannot reset while broker-confirmed live positions remain. Close them before resetting.');
         }
 
         this.addLog('🔄 [System] Manual engine reset initiated...');

@@ -77,7 +77,12 @@ export const db = {
         const syncTimestamp = new Date().toISOString();
 
         // Clear old positions and insert new ones
-        await supabase.from('positions').delete().neq('id', 0);
+        const { error: deleteError } = await supabase.from('positions').delete().neq('id', 0);
+        if (deleteError) {
+            console.error('Supabase Positions Clear Error:', deleteError);
+            throw new Error(`Could not clear positions before sync: ${deleteError.message}`);
+        }
+
         if (legs.length > 0) {
             const { data, error } = await supabase
                 .from('positions')
@@ -101,6 +106,7 @@ export const db = {
 
             if (error) {
                 console.error('Supabase Positions Sync Error:', error);
+                throw new Error(`Could not sync positions: ${error.message}`);
             } else {
                 // Emit real-time positions update
                 import('./socket.service').then(({ socketService }) => {

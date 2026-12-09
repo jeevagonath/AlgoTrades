@@ -588,6 +588,22 @@ class ShoonyaService {
         });
     }
 
+    async getTradeBook(): Promise<any[]> {
+        if (!this.api.get_tradebook) {
+            throw new Error('Shoonya TradeBook method is unavailable');
+        }
+
+        const result = await this.api.get_tradebook();
+        if (!Array.isArray(result)) {
+            throw new Error(result?.emsg || 'Shoonya returned an invalid TradeBook response');
+        }
+        if (result.some((row: any) => row?.stat === 'Not_Ok')) {
+            throw new Error(result.find((row: any) => row?.stat === 'Not_Ok')?.emsg || 'Shoonya TradeBook request failed');
+        }
+
+        return result;
+    }
+
     // Add more methods as needed...
     async getLimits() {
         return new Promise((resolve, reject) => {
