@@ -8,6 +8,7 @@ import { nseService } from './nse.service';
 import cron from 'node-cron';
 import { getCurrentWeekExpiry, getNextWeeklyExpiry } from './strategy.expiry';
 import { summarizeTradeBookFills, type TradeBookFill, type TradeFillSummary } from './tradebook.reconcile';
+import { findOptionAtStrike, getHedgeBuyStrike } from './strategy.strikes';
 
 interface LegState {
     token: string;
@@ -807,7 +808,7 @@ class StrategyEngine {
             const anchorTsym = `NIFTY${formattedDate}C${atmStrike}`;
             //console.log(`[Strategy] Using manual anchor: ${anchorTsym} at ${atmStrike}...`);
 
-            const chain: any[] = await shoonya.getOptionChain('NFO', anchorTsym, atmStrike, 50) as any[];
+            let chain: any[] = await shoonya.getOptionChain('NFO', anchorTsym, atmStrike, 50) as any[];
             if (!chain || chain.length === 0) throw new Error('Failed to fetch option chain');
 
             // 4. FETCH LIVE QUOTES for all relevant strikes in the chain
@@ -856,30 +857,64 @@ class StrategyEngine {
                 //console.log(`[Selection] ${side} ${picked.tsym} at ₹${picked.lp} (Strike: ${picked.strprc})`);
             };
 
-            // TIED 1 LOGIC (150-150 Spreads)
-            // 1. CE Buy @ 150
-            const ce150 = getBestMatch('CE', 150, usedTokens);
-            addLeg(ce150, 'BUY', 1);
+            const getExactOptionQuote = async (type: 'CE' | 'PE', strike: number): Promise<any> => {
+                let option = findOptionAtStrike(quotes, type, strike);
+                if (option?.token && Number.isFinite(Number(option.lp)) && Number(option.lp) > 0 && Number(option.lp) <= 5000) {
+                    return option;
+                }
 
-            // 2. CE Sell (Immediate Higher)
-            if (ce150) {
-                const nextHigher = quotes
-                    .filter(q => q.optt === 'CE' && parseFloat(q.strprc) > parseFloat(ce150.strprc))
-                    .sort((a, b) => parseFloat(a.strprc) - parseFloat(b.strprc))[0];
-                addLeg(nextHigher, 'SELL', 1);
-            }
+                const retryDeadline = Date.now() + 30_000;
+                let lastRetryError = `${type} ${strike} was not present in the option chain`;
 
-            // 3. PE Buy @ 150
-            const pe150 = getBestMatch('PE', 150, usedTokens);
-            addLeg(pe150, 'BUY', 1);
+                while (Date.now() < retryDeadline) {
+                    const contract = findOptionAtStrike(chain, type, strike);
+                    if (contract?.token) {
+                        try {
+                            const quote: any = await shoonya.getQuotes('NFO', String(contract.token));
+                            const lp = Number(quote?.lp);
+                            if (Number.isFinite(lp) && lp > 0 && lp <= 5000) {
+                                return { ...contract, lp, ls: quote.ls };
+                            }
+                            lastRetryError = `Shoonya returned an invalid quote for ${type} ${strike}`;
+                        } catch (error) {
+                            lastRetryError = error instanceof Error ? error.message : String(error);
+                        }
+                    } else if (contract) {
+                        lastRetryError = `${type} ${strike} was returned without a token`;
+                    }
 
-            // 4. PE Sell (Immediate Lower)
-            if (pe150) {
-                const nextLower = quotes
-                    .filter(q => q.optt === 'PE' && parseFloat(q.strprc) < parseFloat(pe150.strprc))
-                    .sort((a, b) => parseFloat(b.strprc) - parseFloat(a.strprc))[0];
-                addLeg(nextLower, 'SELL', 1);
-            }
+                    this.addLog(`⚠️ [selectStrikes] Retrying exact ${type} ${strike} contract and quote.`);
+                    await new Promise(resolve => setTimeout(resolve, 1000));
+
+                    try {
+                        chain = await shoonya.getOptionChain('NFO', anchorTsym, atmStrike, 50) as any[];
+                        chain = chain || [];
+                        if (!findOptionAtStrike(chain, type, strike)) {
+                            lastRetryError = `${type} ${strike} was not present in the refreshed option chain`;
+                        }
+                    } catch (error) {
+                        lastRetryError = error instanceof Error ? error.message : String(error);
+                    }
+                }
+
+                throw new Error(`Could not resolve the exact ${type} ${strike} strike, token, and quote within 30 seconds. Last issue: ${lastRetryError}`);
+            };
+
+            const addPremiumSpread = async (type: 'CE' | 'PE') => {
+                const sellLeg = getBestMatch(type, 150, usedTokens);
+                if (!sellLeg) {
+                    throw new Error(`Could not select the ${type} sell leg near the ₹150 premium target`);
+                }
+
+                const buyStrike = getHedgeBuyStrike(type, parseFloat(sellLeg.strprc));
+                const buyLeg = await getExactOptionQuote(type, buyStrike);
+                addLeg(sellLeg, 'SELL', 1);
+                addLeg(buyLeg, 'BUY', 1);
+            };
+
+            // TIER 1: Sell near ₹150, then buy the exact 50-point hedge.
+            await addPremiumSpread('CE');
+            await addPremiumSpread('PE');
 
             // TIER 2 LOGIC (75-75 Spreads)
             // 5. CE Sell @ 75
