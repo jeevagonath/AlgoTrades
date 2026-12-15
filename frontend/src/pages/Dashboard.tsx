@@ -351,6 +351,7 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
     const [isExpiryDay, setIsExpiryDay] = useState(false);
 
     const [activeTab, setActiveTab] = useState<'positions' | 'orders' | 'logs' | 'alerts' | 'pnl' | 'api' | 'option-chain'>('positions');
+    const [selectedInstrument, setSelectedInstrument] = useState<'NIFTY' | 'CRUDE'>('NIFTY');
     const [showPnlModal, setShowPnlModal] = useState(false);
     const [dailyPnL, setDailyPnL] = useState<any[]>([]);
     const [showPositionModal, setShowPositionModal] = useState(false);
@@ -403,6 +404,12 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
     }, [intradayPnl]);
 
     const [showSettings, setShowSettings] = useState(false);
+    const handleInstrumentChange = (instrument: 'NIFTY' | 'CRUDE') => {
+        setSelectedInstrument(instrument);
+        setShowSettings(false);
+        setShowPnlModal(false);
+        setShowPositionModal(false);
+    };
     const [settings, setSettings] = useState({
         entryTime: '12:59',
         exitTime: '15:15',
@@ -902,7 +909,7 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                         </div>
 
                         {/* Global Status Badge */}
-                        <div className={`flex items-center gap-2 px-3 py-1.5 rounded-full border text-[10px] font-black tracking-widest transition-all duration-300 ${status === 'ACTIVE' ? 'bg-emerald-50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800 text-emerald-600 dark:text-emerald-400 shadow-sm' :
+                        <div className={`${selectedInstrument === 'CRUDE' ? 'hidden ' : ''}flex items-center gap-2 px-3 py-1.5 rounded-full border text-[10px] font-black tracking-widest transition-all duration-300 ${status === 'ACTIVE' ? 'bg-emerald-50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800 text-emerald-600 dark:text-emerald-400 shadow-sm' :
                             status === 'ENTRY_DONE' ? 'bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-400' :
                                 status === 'EXIT_DONE' ? 'bg-amber-50 dark:bg-amber-900/20 border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-400' :
                                     status === 'FORCE_EXITED' ? 'bg-rose-50 dark:bg-rose-900/20 border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-400' :
@@ -914,7 +921,7 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                     </div>
                     <div className="flex items-center gap-6">
                         {/* Control Center */}
-                        <div className="flex items-center gap-4">
+                        <div className={`flex items-center gap-4 ${selectedInstrument === 'CRUDE' ? 'hidden' : ''}`}>
                             {/* Control Center */}
                             <div className="flex items-center gap-2 bg-background/50 p-1 rounded-lg border border-border transition-colors">
                                 {/* Pause/Resume */}
@@ -1012,7 +1019,7 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                                 ))}
                             </div>
 
-                            <div className="w-px h-6 bg-border" />
+                            <div className={`w-px h-6 bg-border ${selectedInstrument === 'CRUDE' ? 'hidden' : ''}`} />
 
                             <div className="flex items-center gap-2">
                                 <button
@@ -1029,15 +1036,17 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                                 >
                                     <Shield className="w-4 h-4" />
                                 </button>
-                                <button
-                                    onClick={() => setShowSettings(!showSettings)}
-                                    className={`p-2 rounded-lg border transition-all ${showSettings
-                                        ? 'bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800 text-blue-600 dark:text-blue-400'
-                                        : 'bg-card border-border text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800'
-                                        }`}
-                                >
-                                    <Settings className="w-4 h-4" />
-                                </button>
+                                {selectedInstrument === 'NIFTY' && (
+                                    <button
+                                        onClick={() => setShowSettings(!showSettings)}
+                                        className={`p-2 rounded-lg border transition-all ${showSettings
+                                            ? 'bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800 text-blue-600 dark:text-blue-400'
+                                            : 'bg-card border-border text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800'
+                                            }`}
+                                    >
+                                        <Settings className="w-4 h-4" />
+                                    </button>
+                                )}
                                 <button
                                     onClick={onShowApiDocs}
                                     className="p-2 rounded-lg border bg-card border-border text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800 transition-all"
@@ -1059,7 +1068,7 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
             </nav >
 
             {/* Settings Overlay */}
-            {showSettings && (
+            {selectedInstrument === 'NIFTY' && showSettings && (
                 <div className="fixed inset-0 z-[100] flex items-center justify-center p-6 bg-slate-900/40 backdrop-blur-sm animate-in fade-in duration-200">
                     <div className="bg-card border border-border w-full max-w-md rounded-2xl shadow-2xl p-8 space-y-8 animate-in zoom-in-95 duration-200 max-h-[85vh] overflow-y-auto transition-colors">
                         <div className="flex items-center justify-between">
@@ -1238,6 +1247,47 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
             )}
 
             <main className="flex-1 max-w-[1600px] mx-auto w-full p-6 space-y-6 relative z-10">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-card border border-border rounded-xl p-3 shadow-sm">
+                    <div>
+                        <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400 dark:text-slate-500">Market</div>
+                        <div className="text-sm font-bold text-foreground mt-1">Choose a strategy workspace</div>
+                    </div>
+                    <div className="inline-flex items-center gap-1 rounded-xl border border-border bg-background p-1" role="tablist" aria-label="Strategy market">
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected={selectedInstrument === 'NIFTY'}
+                            onClick={() => handleInstrumentChange('NIFTY')}
+                            className={`px-5 py-2 rounded-lg text-xs font-bold transition-colors ${selectedInstrument === 'NIFTY'
+                                ? 'bg-blue-600 text-white shadow-sm'
+                                : 'text-slate-500 dark:text-slate-400 hover:text-foreground hover:bg-card'
+                                }`}
+                        >
+                            NIFTY
+                        </button>
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected={selectedInstrument === 'CRUDE'}
+                            onClick={() => handleInstrumentChange('CRUDE')}
+                            className={`px-5 py-2 rounded-lg text-xs font-bold transition-colors ${selectedInstrument === 'CRUDE'
+                                ? 'bg-blue-600 text-white shadow-sm'
+                                : 'text-slate-500 dark:text-slate-400 hover:text-foreground hover:bg-card'
+                                }`}
+                        >
+                            Crude Oil
+                            <span className={`ml-2 rounded-full px-2 py-0.5 text-[9px] uppercase tracking-wide ${selectedInstrument === 'CRUDE'
+                                ? 'bg-white/15 text-blue-50'
+                                : 'bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300'
+                                }`}>
+                                Setup pending
+                            </span>
+                        </button>
+                    </div>
+                </div>
+
+                {selectedInstrument === 'NIFTY' ? (
+                    <div className="space-y-6">
                 {/* Header Info Row with Metrics */}
                 <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
                     <div className="flex flex-col">
@@ -1852,6 +1902,52 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                         <EngineWorkflow status={status} activity={engineActivity} />
                     </div>
                 </div>
+                    </div>
+                ) : (
+                    <section className="space-y-6" aria-labelledby="crude-oil-title">
+                        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
+                            <div>
+                                <h1 id="crude-oil-title" className="text-2xl font-black tracking-tight text-foreground">Crude Oil Options</h1>
+                                <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">MCX strategy workspace · Separate from NIFTY</p>
+                            </div>
+                            <span className="inline-flex items-center gap-2 self-start rounded-full border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+                                <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                                Not configured
+                            </span>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                            <div className="bg-card border border-border rounded-xl p-5 shadow-sm">
+                                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">Instrument</div>
+                                <div className="mt-2 text-lg font-bold text-foreground">MCX Crude Oil</div>
+                                <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">Options</div>
+                            </div>
+                            <div className="bg-card border border-border rounded-xl p-5 shadow-sm">
+                                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">Market data</div>
+                                <div className="mt-2 text-lg font-bold text-slate-500 dark:text-slate-400">Not connected</div>
+                                <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">No Crude prices are shown in this UI-only view</div>
+                            </div>
+                            <div className="bg-card border border-border rounded-xl p-5 shadow-sm">
+                                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">Strategy engine</div>
+                                <div className="mt-2 text-lg font-bold text-amber-600 dark:text-amber-400">Awaiting rules</div>
+                                <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">No orders or controls are connected</div>
+                            </div>
+                        </div>
+
+                        <div className="rounded-xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/70 dark:bg-blue-950/30 p-6">
+                            <div className="flex items-start gap-3">
+                                <Activity className="mt-0.5 h-5 w-5 shrink-0 text-blue-600 dark:text-blue-400" />
+                                <div>
+                                    <h2 className="font-bold text-foreground">Crude Oil strategy setup</h2>
+                                    <p className="mt-1 max-w-3xl text-sm leading-6 text-slate-600 dark:text-slate-300">
+                                        This workspace is a UI-only placeholder. It does not display or control NIFTY positions, and Crude market data and order controls are not connected.
+                                        Crude entry, exit, sizing, expiry, and risk rules must be defined before the strategy can be connected.
+                                    </p>
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+                )}
             </main >
 
             {/* Client Details Modal */}
