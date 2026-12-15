@@ -1,6 +1,6 @@
 import { useEffect, useState, useMemo } from 'react';
 import { calculateChargesForTrade, aggregateCharges } from '@/utils/chargesCalculator';
-import { Activity, ListOrdered, History, Bell, LogOut, TrendingUp, TrendingDown, Clock, Play, Pause, Octagon, Power, Search, Shield, Settings, Save, X, BarChart3, CheckCircle2, Circle, RotateCcw, Code, Book } from 'lucide-react';
+import { Activity, ListOrdered, History, Bell, LogOut, TrendingUp, TrendingDown, Clock, Play, Pause, Octagon, Power, Search, Shield, Settings, Save, X, Menu, BarChart3, CheckCircle2, Circle, RotateCcw, Code, Book } from 'lucide-react';
 import { socketService, type SocketStatus } from '@/services/socket.service';
 import { strategyApi, authApi } from '@/services/api.service';
 import { formatTradingViewSymbol, getNiftySpotChartUrl, openTradingViewChart } from '@/utils/tradingview';
@@ -352,6 +352,7 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
 
     const [activeTab, setActiveTab] = useState<'positions' | 'orders' | 'logs' | 'alerts' | 'pnl' | 'api' | 'option-chain'>('positions');
     const [selectedInstrument, setSelectedInstrument] = useState<'NIFTY' | 'CRUDE'>('NIFTY');
+    const [showMobileNav, setShowMobileNav] = useState(false);
     const [showPnlModal, setShowPnlModal] = useState(false);
     const [dailyPnL, setDailyPnL] = useState<any[]>([]);
     const [showPositionModal, setShowPositionModal] = useState(false);
@@ -406,6 +407,7 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
     const [showSettings, setShowSettings] = useState(false);
     const handleInstrumentChange = (instrument: 'NIFTY' | 'CRUDE') => {
         setSelectedInstrument(instrument);
+        setShowMobileNav(false);
         setShowSettings(false);
         setShowPnlModal(false);
         setShowPositionModal(false);
@@ -420,6 +422,14 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
         telegramChatId: '',
         isVirtual: true
     });
+    const dashboardTabs = [
+        { id: 'positions', label: 'Positions', icon: ListOrdered },
+        { id: 'orders', label: 'Orders', icon: History },
+        { id: 'pnl', label: 'P&L Analytics', icon: BarChart3 },
+        { id: 'option-chain', label: 'Option Chain', icon: Search },
+        { id: 'alerts', label: 'Alerts', icon: Bell },
+        { id: 'logs', label: 'Logs', icon: Activity }
+    ] as const;
     const [status, setStatus] = useState<string>('IDLE');
     const [reEntryState, setReEntryState] = useState<any>(null);
     const [engineActivity, setEngineActivity] = useState<string>('Initializing...');
@@ -897,19 +907,19 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
         <div className="min-h-screen bg-background text-foreground flex flex-col font-sans transition-colors duration-300">
             {/* Minimalist Top Navigation */}
             <nav className="sticky top-0 z-50 bg-card/80 backdrop-blur-md border-b border-border transition-colors duration-300">
-                <div className="max-w-[1600px] mx-auto px-6 h-16 flex items-center justify-between">
-                    <div className="flex items-center gap-8">
+                <div className="max-w-[1600px] mx-auto px-3 sm:px-6 min-h-16 py-2 sm:py-0 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 xl:gap-8 min-w-0">
                         <div className="flex items-center gap-2.5">
                             <div className="p-1 bg-card border border-border rounded-lg shadow-sm overflow-hidden transition-colors">
                                 <img src="/logo.png" alt="Logo" className="w-7 h-7 object-contain" />
                             </div>
-                            <span className="text-lg font-bold tracking-tight text-foreground">
+                            <span className="hidden sm:inline text-lg font-bold tracking-tight text-foreground">
                                 AlgoTrades
                             </span>
                         </div>
 
                         {/* Global Status Badge */}
-                        <div className={`${selectedInstrument === 'CRUDE' ? 'hidden ' : ''}flex items-center gap-2 px-3 py-1.5 rounded-full border text-[10px] font-black tracking-widest transition-all duration-300 ${status === 'ACTIVE' ? 'bg-emerald-50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800 text-emerald-600 dark:text-emerald-400 shadow-sm' :
+                        {selectedInstrument === 'NIFTY' && <div className={`hidden xl:flex items-center gap-2 px-3 py-1.5 rounded-full border text-[10px] font-black tracking-widest transition-all duration-300 ${status === 'ACTIVE' ? 'bg-emerald-50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800 text-emerald-600 dark:text-emerald-400 shadow-sm' :
                             status === 'ENTRY_DONE' ? 'bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-400' :
                                 status === 'EXIT_DONE' ? 'bg-amber-50 dark:bg-amber-900/20 border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-400' :
                                     status === 'FORCE_EXITED' ? 'bg-rose-50 dark:bg-rose-900/20 border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-400' :
@@ -917,11 +927,11 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                             }`}>
                             <span className={`w-1.5 h-1.5 rounded-full ${status === 'ACTIVE' ? 'bg-emerald-500' : 'bg-slate-400'}`} />
                             {status.replace(/_/g, ' ')}
-                        </div>
+                        </div>}
                     </div>
-                    <div className="flex items-center gap-6">
-                        {/* Control Center */}
-                        <div className={`flex items-center gap-4 ${selectedInstrument === 'CRUDE' ? 'hidden' : ''}`}>
+                    <div className="flex items-center gap-1 sm:gap-2 xl:gap-6">
+                        {selectedInstrument === 'NIFTY' && (
+                            <div className="hidden xl:flex items-center gap-4">
                             {/* Control Center */}
                             <div className="flex items-center gap-2 bg-background/50 p-1 rounded-lg border border-border transition-colors">
                                 {/* Pause/Resume */}
@@ -995,17 +1005,10 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
 
                             {/* Navigation Tabs */}
                             <div className="flex items-center gap-1 bg-background dark:bg-slate-900/50 p-1.5 rounded-xl border border-border mt-1 shadow-inner">
-                                {[
-                                    { id: 'positions', label: 'Positions', icon: ListOrdered },
-                                    { id: 'orders', label: 'Orders', icon: History },
-                                    { id: 'pnl', label: 'P&L Analytics', icon: BarChart3 },
-                                    { id: 'option-chain', label: 'Option Chain', icon: Search },
-                                    { id: 'alerts', label: 'Alerts', icon: Bell },
-                                    { id: 'logs', label: 'Logs', icon: Activity }
-                                ].map((tab) => (
+                                {dashboardTabs.map((tab) => (
                                     <button
                                         key={tab.id}
-                                        onClick={() => setActiveTab(tab.id as any)}
+                                        onClick={() => setActiveTab(tab.id)}
                                         className={`px-4 py-2 rounded-lg text-[10px] font-black transition-all duration-300 tracking-wider uppercase ${activeTab === tab.id
                                             ? 'bg-blue-600 text-white shadow-lg border-blue-500 scale-[1.02]'
                                             : 'text-slate-500 dark:text-slate-500 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-200/50 dark:hover:bg-slate-800/50'
@@ -1019,19 +1022,33 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                                 ))}
                             </div>
 
-                            <div className={`w-px h-6 bg-border ${selectedInstrument === 'CRUDE' ? 'hidden' : ''}`} />
+                            <div className="w-px h-6 bg-border" />
+                            </div>
+                        )}
 
-                            <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-1 sm:gap-2">
+                            {selectedInstrument === 'NIFTY' && (
+                                <button
+                                    type="button"
+                                    onClick={() => setShowMobileNav(open => !open)}
+                                    aria-label={showMobileNav ? 'Close navigation menu' : 'Open navigation menu'}
+                                    aria-expanded={showMobileNav}
+                                    aria-controls="mobile-strategy-navigation"
+                                    className="xl:hidden p-2 rounded-lg border border-border bg-card text-slate-600 dark:text-slate-300"
+                                >
+                                    {showMobileNav ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+                                </button>
+                            )}
                                 <button
                                     onClick={toggleTheme}
-                                    className="p-2 rounded-lg border bg-card border-border text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800 transition-all"
+                                    className="p-1.5 sm:p-2 rounded-lg border bg-card border-border text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800 transition-all"
                                     title={theme === 'light' ? 'Switch to Dark Mode' : 'Switch to Light Mode'}
                                 >
                                     {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
                                 </button>
                                 <button
                                     onClick={() => setShowClientModal(true)}
-                                    className="p-2 rounded-lg border bg-card border-border text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800 transition-all"
+                                    className="p-1.5 sm:p-2 rounded-lg border bg-card border-border text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800 transition-all"
                                     title="Account Details"
                                 >
                                     <Shield className="w-4 h-4" />
@@ -1039,7 +1056,7 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                                 {selectedInstrument === 'NIFTY' && (
                                     <button
                                         onClick={() => setShowSettings(!showSettings)}
-                                        className={`p-2 rounded-lg border transition-all ${showSettings
+                                        className={`p-1.5 sm:p-2 rounded-lg border transition-all ${showSettings
                                             ? 'bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800 text-blue-600 dark:text-blue-400'
                                             : 'bg-card border-border text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800'
                                             }`}
@@ -1049,22 +1066,45 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                                 )}
                                 <button
                                     onClick={onShowApiDocs}
-                                    className="p-2 rounded-lg border bg-card border-border text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800 transition-all"
+                                    className="p-1.5 sm:p-2 rounded-lg border bg-card border-border text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800 transition-all"
                                     title="API Documentation"
                                 >
                                     <Book className="w-4 h-4" />
                                 </button>
                                 <button
                                     onClick={handleLogout}
-                                    className="flex items-center gap-1.5 px-3 py-2 text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 transition-colors text-[10px] font-bold uppercase tracking-wider"
+                                    className="hidden xl:flex items-center gap-1.5 px-3 py-2 text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 transition-colors text-[10px] font-bold uppercase tracking-wider"
                                 >
                                     <LogOut className="w-3.5 h-3.5" />
                                     Logout
                                 </button>
-                            </div>
                         </div>
                     </div>
                 </div>
+                {showMobileNav && selectedInstrument === 'NIFTY' && (
+                    <div id="mobile-strategy-navigation" className="xl:hidden absolute left-3 right-3 top-full mt-2 rounded-xl border border-border bg-card p-2 shadow-xl">
+                        <div className="grid grid-cols-2 gap-2">
+                            {dashboardTabs.map((tab) => (
+                                <button
+                                    key={tab.id}
+                                    type="button"
+                                    onClick={() => {
+                                        setActiveTab(tab.id);
+                                        setShowMobileNav(false);
+                                    }}
+                                    aria-current={activeTab === tab.id ? 'page' : undefined}
+                                    className={`flex items-center gap-2 rounded-lg px-3 py-3 text-left text-xs font-bold transition-colors ${activeTab === tab.id
+                                        ? 'bg-blue-600 text-white'
+                                        : 'bg-background text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                        }`}
+                                >
+                                    <tab.icon className="h-4 w-4 shrink-0" />
+                                    {tab.label}
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+                )}
             </nav >
 
             {/* Settings Overlay */}
@@ -1246,7 +1286,7 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                 </div>
             )}
 
-            <main className="flex-1 max-w-[1600px] mx-auto w-full p-6 space-y-6 relative z-10">
+            <main className="flex-1 max-w-[1600px] mx-auto w-full p-3 sm:p-6 space-y-6 relative z-10">
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-card border border-border rounded-xl p-3 shadow-sm">
                     <div>
                         <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400 dark:text-slate-500">Market</div>
@@ -1312,9 +1352,9 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                     </div>
 
                     {/* Header Metrics Row */}
-                    <div className="flex flex-row items-center gap-4">
+                    <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-3 sm:gap-4">
                         {/* Total PnL */}
-                        <div className={`bg-card shadow-sm rounded-xl p-3 border w-48 transition-all duration-300 ${realTimePnL >= 0
+                        <div className={`bg-card shadow-sm rounded-xl p-3 border w-full sm:w-48 min-w-0 transition-all duration-300 ${realTimePnL >= 0
                             ? 'border-emerald-500/30 dark:border-emerald-500/20'
                             : 'border-rose-500/30 dark:border-rose-500/20'
                             }`}>
@@ -1326,33 +1366,33 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                                         <TrendingDown className="w-3 h-3 text-rose-600 dark:text-rose-400" />
                                     }
                                 </div>
-                                <div className={`text-2xl font-black tracking-tight ${realTimePnL >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'}`}>
+                                <div className={`text-xl sm:text-2xl font-black tracking-tight ${realTimePnL >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'}`}>
                                     <AnimatedValueText value={realTimePnL} className="" fractionDigits={2} />
                                 </div>
                             </div>
                         </div>
 
                         {/* Peak Profit */}
-                        <div className="bg-card shadow-sm rounded-xl p-3 border border-emerald-500/30 dark:border-emerald-500/20 w-48 transition-colors">
+                        <div className="bg-card shadow-sm rounded-xl p-3 border border-emerald-500/30 dark:border-emerald-500/20 w-full sm:w-48 min-w-0 transition-colors">
                             <div className="flex flex-col items-start">
                                 <div className="flex items-center gap-2 mb-1">
                                     <span className="text-[10px] font-bold tracking-wider text-slate-500 dark:text-slate-400 uppercase">Peak Profit</span>
                                     <TrendingUp className="w-3 h-3 text-emerald-500" />
                                 </div>
-                                <div className="text-2xl font-black tracking-tight text-emerald-700 dark:text-emerald-400">
+                                <div className="text-xl sm:text-2xl font-black tracking-tight text-emerald-700 dark:text-emerald-400">
                                     <AnimatedValueText value={peakProfit} className="" fractionDigits={2} />
                                 </div>
                             </div>
                         </div>
 
                         {/* Peak Loss */}
-                        <div className="bg-card shadow-sm rounded-xl p-3 border border-rose-500/30 dark:border-rose-500/20 w-48 transition-colors">
+                        <div className="bg-card shadow-sm rounded-xl p-3 border border-rose-500/30 dark:border-rose-500/20 w-full sm:w-48 min-w-0 transition-colors">
                             <div className="flex flex-col items-start">
                                 <div className="flex items-center gap-2 mb-1">
                                     <span className="text-[10px] font-bold tracking-wider text-slate-500 dark:text-slate-400 uppercase">Peak Loss</span>
                                     <TrendingDown className="w-3 h-3 text-rose-500" />
                                 </div>
-                                <div className="text-2xl font-black tracking-tight text-rose-700 dark:text-rose-400">
+                                <div className="text-xl sm:text-2xl font-black tracking-tight text-rose-700 dark:text-rose-400">
                                     <AnimatedValueText value={peakLoss} className="" fractionDigits={2} />
                                 </div>
                             </div>
@@ -1384,7 +1424,7 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                         </div> */}
 
                         {/* Current Week / Re-entry Info */}
-                        <div className={`bg-card shadow-sm rounded-xl p-3 border w-48 transition-colors ${isExpiryDay ? 'border-rose-300 dark:border-rose-800 bg-rose-50/30 dark:bg-rose-900/10' : 'border-border'}`}>
+                        <div className={`bg-card shadow-sm rounded-xl p-3 border w-full sm:w-48 min-w-0 transition-colors ${isExpiryDay ? 'border-rose-300 dark:border-rose-800 bg-rose-50/30 dark:bg-rose-900/10' : 'border-border'}`}>
                             <div className="flex flex-col items-start w-full">
                                 {reEntryState && reEntryState.isEligible && reEntryState.scheduledReEntryTime && new Date(reEntryState.scheduledReEntryTime) > new Date() ? (
                                     <>
@@ -1409,7 +1449,7 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                         </div>
 
                         {/* Target Expiry */}
-                        <div className="bg-card shadow-sm rounded-xl p-3 border border-blue-500/20 dark:border-blue-500/30 w-48 transition-colors">
+                        <div className="bg-card shadow-sm rounded-xl p-3 border border-blue-500/20 dark:border-blue-500/30 w-full sm:w-48 min-w-0 transition-colors">
                             <div className="flex flex-col items-start">
                                 <span className="text-[10px] font-black tracking-wider text-blue-500 dark:text-blue-500 uppercase mb-1">Target Expiry</span>
                                 <div className="text-sm font-black font-mono text-blue-500 dark:text-blue-400">
@@ -1766,25 +1806,25 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                                     </div>
                                 )
                             ) : activeTab === 'pnl' ? (
-                                <div className="p-6 space-y-6">
+                                <div className="p-3 sm:p-6 space-y-6">
                                     {/* Date Filter */}
-                                    <div className="flex items-center gap-4 bg-background dark:bg-slate-900/50 p-4 rounded-xl border border-border transition-colors">
-                                        <div className="flex items-center gap-2">
+                                    <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4 bg-background dark:bg-slate-900/50 p-4 rounded-xl border border-border transition-colors">
+                                        <div className="flex flex-col sm:flex-row sm:items-center gap-2 min-w-0">
                                             <label className="text-sm font-bold text-slate-600 dark:text-slate-400">Date from:</label>
                                             <input
                                                 type="date"
                                                 value={startDate}
                                                 onChange={(e) => setStartDate(e.target.value)}
-                                                className="px-3 py-2 bg-background border border-border rounded-lg text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                                className="w-full sm:w-auto px-3 py-2 bg-background border border-border rounded-lg text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-blue-500"
                                             />
                                         </div>
-                                        <span className="text-slate-400 dark:text-slate-600">-</span>
-                                        <div className="flex items-center gap-2">
+                                        <span className="hidden sm:inline text-slate-400 dark:text-slate-600">-</span>
+                                        <div className="flex min-w-0">
                                             <input
                                                 type="date"
                                                 value={endDate}
                                                 onChange={(e) => setEndDate(e.target.value)}
-                                                className="px-3 py-2 bg-background border border-border rounded-lg text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                                className="w-full sm:w-auto px-3 py-2 bg-background border border-border rounded-lg text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-blue-500"
                                             />
                                         </div>
                                     </div>
@@ -1799,7 +1839,7 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                                             return `₹${abs.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
                                         };
                                         return (
-                                        <div className="grid grid-cols-4 gap-4">
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
                                             <div className="bg-card border border-emerald-500/30 dark:border-emerald-500/20 rounded-xl p-4 shadow-sm">
                                                 <div className="text-[10px] font-black text-emerald-600 dark:text-emerald-400 uppercase tracking-widest mb-1">Realized P&L</div>
                                                 <div className={`text-2xl font-black tracking-tight tabular-nums ${pnlSummary.totalPnl >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
