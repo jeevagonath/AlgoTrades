@@ -101,6 +101,16 @@ const PositionRow = ({ leg }: { leg: LegState }) => {
                 <div className="whitespace-nowrap text-[10px] text-slate-400 dark:text-slate-500 font-medium">{leg.token}</div>
             </td>
             <td className="px-6 py-4 text-center">
+                <span className={`whitespace-nowrap rounded px-2 py-0.5 text-[10px] font-bold ${leg.tier === 1
+                    ? 'bg-blue-50 text-blue-700 dark:bg-blue-900/20 dark:text-blue-400'
+                    : leg.tier === 2
+                        ? 'bg-purple-50 text-purple-700 dark:bg-purple-900/20 dark:text-purple-400'
+                        : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                    }`}>
+                    {leg.tier ? `Tier ${leg.tier}` : '—'}
+                </span>
+            </td>
+            <td className="px-6 py-4 text-center">
                 <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${leg.side === 'BUY' ? 'bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-400 border border-blue-100 dark:border-blue-800' : 'bg-amber-50 dark:bg-amber-900/20 text-amber-700 dark:text-amber-400 border border-amber-100 dark:border-amber-800'}`}>
                     {leg.side}
                 </span>
@@ -1616,6 +1626,7 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                                             <thead>
                                                 <tr className="border-b border-border bg-background/50">
                                                     <th className="min-w-max whitespace-nowrap px-3 py-3 text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest sm:px-6">Symbol</th>
+                                                    <th className="whitespace-nowrap px-6 py-3 text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest text-center">Tier</th>
                                                     <th className="px-6 py-3 text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest text-center">Side</th>
                                                     <th className="px-6 py-3 text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest text-center">Strike</th>
                                                     <th className="px-6 py-3 text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest text-center">Qty</th>
