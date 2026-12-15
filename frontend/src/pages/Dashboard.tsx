@@ -96,9 +96,9 @@ const PositionRow = ({ leg }: { leg: LegState }) => {
 
     return (
         <tr className={`hover:bg-slate-50/50 dark:hover:bg-slate-800/50 transition-all duration-200 ${isFlashing ? 'flash-neutral' : ''}`}>
-            <td className="px-6 py-4">
-                <div className="font-bold text-sm text-foreground">{formatOptionSymbol(leg.symbol)}</div>
-                <div className="text-[10px] text-slate-400 dark:text-slate-500 font-medium">{leg.token}</div>
+            <td className="min-w-max whitespace-nowrap px-3 py-4 sm:px-6">
+                <div className="whitespace-nowrap font-bold text-sm text-foreground">{formatOptionSymbol(leg.symbol)}</div>
+                <div className="whitespace-nowrap text-[10px] text-slate-400 dark:text-slate-500 font-medium">{leg.token}</div>
             </td>
             <td className="px-6 py-4 text-center">
                 <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${leg.side === 'BUY' ? 'bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-400 border border-blue-100 dark:border-blue-800' : 'bg-amber-50 dark:bg-amber-900/20 text-amber-700 dark:text-amber-400 border border-amber-100 dark:border-amber-800'}`}>
@@ -1611,11 +1611,11 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
 
                             {activeTab === 'positions' ? (
                                 testStrikes.length > 0 ? (
-                                    <div className="overflow-x-auto">
-                                        <table className="w-full text-left">
+                                    <div className="max-w-full overflow-x-auto">
+                                        <table className="w-full min-w-max text-left">
                                             <thead>
                                                 <tr className="border-b border-border bg-background/50">
-                                                    <th className="px-6 py-3 text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest">Symbol</th>
+                                                    <th className="min-w-max whitespace-nowrap px-3 py-3 text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest sm:px-6">Symbol</th>
                                                     <th className="px-6 py-3 text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest text-center">Side</th>
                                                     <th className="px-6 py-3 text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest text-center">Strike</th>
                                                     <th className="px-6 py-3 text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest text-center">Qty</th>
@@ -1642,11 +1642,11 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                                 )
                             ) : activeTab === 'orders' ? (
                                 orders.length > 0 ? (
-                                    <div className="overflow-x-auto">
-                                        <table className="w-full text-left">
+                                    <div className="max-w-full overflow-x-auto">
+                                        <table className="w-full min-w-max text-left">
                                             <thead>
                                                 <tr className="border-b border-border bg-background/50">
-                                                    <th className="px-5 py-3 text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest">Symbol</th>
+                                                    <th className="min-w-max whitespace-nowrap px-3 py-3 text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest sm:px-5">Symbol</th>
                                                     <th className="px-5 py-3 text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest text-center">Side</th>
                                                     <th className="px-5 py-3 text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest text-center">Entry Price</th>
                                                     <th className="px-5 py-3 text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest text-center">Entry Time</th>
@@ -1705,9 +1705,9 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                                                         const isComplete = row.entry && row.exit;
                                                         return (
                                                             <tr key={i} className={`hover:bg-slate-50/50 dark:hover:bg-slate-800/50 transition-colors ${!isComplete ? 'opacity-60' : ''}`}>
-                                                                <td className="px-5 py-3">
-                                                                    <div className="font-bold text-sm text-foreground">{formatOptionSymbol(row.symbol)}</div>
-                                                                    <div className="text-[10px] text-slate-400 dark:text-slate-500 font-mono mt-0.5">{row.token}</div>
+                                                                <td className="min-w-max whitespace-nowrap px-3 py-3 sm:px-5">
+                                                                    <div className="whitespace-nowrap font-bold text-sm text-foreground">{formatOptionSymbol(row.symbol)}</div>
+                                                                    <div className="whitespace-nowrap text-[10px] text-slate-400 dark:text-slate-500 font-mono mt-0.5">{row.token}</div>
                                                                 </td>
                                                                 <td className="px-5 py-3 text-center">
                                                                     <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${side === 'BUY' ? 'bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-400 border border-blue-100 dark:border-blue-800' : 'bg-amber-50 dark:bg-amber-900/20 text-amber-700 dark:text-amber-400 border border-amber-100 dark:border-amber-800'}`}>
