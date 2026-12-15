@@ -106,8 +106,8 @@ export const IndicesWidget = () => {
     }, []);
 
     return (
-        <div className="bg-card border border-border rounded-xl p-3 shadow-sm overflow-hidden flex flex-col divide-y divide-border h-full justify-center">
-            <div className="pb-2">
+        <>
+            <div className="min-w-0 min-h-[120px] bg-card border border-border rounded-xl p-4 shadow-sm flex items-center">
                 {niftyData ? (
                     <TickerItem
                         label="NIFTY 50"
@@ -115,11 +115,11 @@ export const IndicesWidget = () => {
                         onChartClick={() => openTradingViewChart('NSE:NIFTY')}
                     />
                 ) : (
-                    <div className="h-12 animate-pulse bg-slate-100 dark:bg-slate-800 rounded-md"></div>
+                    <div className="h-12 w-full animate-pulse bg-slate-100 dark:bg-slate-800 rounded-md" />
                 )}
             </div>
 
-            <div className="pt-2">
+            <div className="min-w-0 min-h-[120px] bg-card border border-border rounded-xl p-4 shadow-sm flex items-center">
                 {vixData ? (
                     <TickerItem
                         label="INDIA VIX"
@@ -128,9 +128,9 @@ export const IndicesWidget = () => {
                         onChartClick={() => openTradingViewChart('NSE:INDIAVIX')}
                     />
                 ) : (
-                    <div className="h-12 animate-pulse bg-slate-100 dark:bg-slate-800 rounded-md"></div>
+                    <div className="h-12 w-full animate-pulse bg-slate-100 dark:bg-slate-800 rounded-md" />
                 )}
             </div>
-        </div>
+        </>
     );
 };

@@ -1,6 +1,6 @@
 import { useEffect, useState, useMemo } from 'react';
 import { calculateChargesForTrade, aggregateCharges } from '@/utils/chargesCalculator';
-import { Activity, ListOrdered, History, Bell, LogOut, TrendingUp, TrendingDown, Clock, Play, Pause, Octagon, Power, Search, Shield, Settings, Save, X, Menu, BarChart3, CheckCircle2, Circle, RotateCcw, Code, Book } from 'lucide-react';
+import { Activity, ListOrdered, History, Bell, LogOut, TrendingUp, TrendingDown, Clock, Play, Pause, Octagon, Power, Search, Shield, Settings, Save, X, Menu, ChevronDown, BarChart3, CheckCircle2, Circle, RotateCcw, Code, Book } from 'lucide-react';
 import { socketService, type SocketStatus } from '@/services/socket.service';
 import { strategyApi, authApi } from '@/services/api.service';
 import { formatTradingViewSymbol, getNiftySpotChartUrl, openTradingViewChart } from '@/utils/tradingview';
@@ -363,6 +363,10 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
     const [activeTab, setActiveTab] = useState<'positions' | 'orders' | 'logs' | 'alerts' | 'pnl' | 'api' | 'option-chain'>('positions');
     const [selectedInstrument, setSelectedInstrument] = useState<'NIFTY' | 'CRUDE'>('NIFTY');
     const [showMobileNav, setShowMobileNav] = useState(false);
+    const [isOverviewExpanded, setIsOverviewExpanded] = useState(false);
+    const [isWideOverview, setIsWideOverview] = useState(() =>
+        typeof window !== 'undefined' && window.matchMedia('(min-width: 1280px)').matches
+    );
     const [showPnlModal, setShowPnlModal] = useState(false);
     const [dailyPnL, setDailyPnL] = useState<any[]>([]);
     const [showPositionModal, setShowPositionModal] = useState(false);
@@ -415,9 +419,23 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
     }, [intradayPnl]);
 
     const [showSettings, setShowSettings] = useState(false);
+    useEffect(() => {
+        const mediaQuery = window.matchMedia('(min-width: 1280px)');
+        const syncWideLayout = (isWide: boolean) => {
+            setIsWideOverview(isWide);
+            if (isWide) setIsOverviewExpanded(false);
+        };
+        const updateWideLayout = (event: MediaQueryListEvent) => syncWideLayout(event.matches);
+
+        syncWideLayout(mediaQuery.matches);
+        mediaQuery.addEventListener('change', updateWideLayout);
+        return () => mediaQuery.removeEventListener('change', updateWideLayout);
+    }, []);
+
     const handleInstrumentChange = (instrument: 'NIFTY' | 'CRUDE') => {
         setSelectedInstrument(instrument);
         setShowMobileNav(false);
+        setIsOverviewExpanded(false);
         setShowSettings(false);
         setShowPnlModal(false);
         setShowPositionModal(false);
@@ -1470,70 +1488,71 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                     </div>
                 </div>
 
-                {/* Row 1: Engine & Margins & Nifty */}
-                {/* Row 1: Engine & Margins & Nifty */}
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-
-                    {/* 1. Status Console (Engine + Next Task) */}
-                    <div className="bg-card border border-border rounded-xl p-4 shadow-sm flex flex-col divide-y divide-border justify-center h-full gap-4">
-                        {/* Top: Engine Activity */}
-                        <div className="flex flex-col justify-center pb-1">
-                            <div className="flex items-center justify-between mb-1">
-                                <div className="flex items-center gap-2">
-                                    <Activity className="w-3.5 h-3.5 text-blue-500" />
-                                    <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">Engine Activity</span>
-                                </div>
-                                <div className={`flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-border ${socketStatus.connected ? 'bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 dark:text-emerald-400' : 'bg-rose-50 dark:bg-rose-900/20 text-rose-600 dark:text-rose-400'}`}>
-                                    <div className={`w-1 h-1 rounded-full ${socketStatus.connected ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`}></div>
-                                    <span className="text-[8px] font-black uppercase tracking-tighter">
-                                        {socketStatus.connected ? `${socketStatus.subscribedCount} LIVE` : 'OFFLINE'}
-                                    </span>
-                                </div>
-                            </div>
-                            <div className="text-sm font-bold text-slate-700 dark:text-slate-300 truncate" title={engineActivity}>{engineActivity || 'Ready'}</div>
+                <details
+                    open={isWideOverview || isOverviewExpanded}
+                    onToggle={(event) => {
+                        if (!isWideOverview) setIsOverviewExpanded(event.currentTarget.open);
+                    }}
+                    className="space-y-4 xl:space-y-0"
+                >
+                    <summary className="xl:hidden flex cursor-pointer list-none items-center justify-between rounded-xl border border-border bg-card p-4 shadow-sm [&::-webkit-details-marker]:hidden">
+                        <div>
+                            <div className="text-sm font-bold text-foreground">Engine &amp; market overview</div>
+                            <div className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">6 live status and market metrics</div>
                         </div>
+                        <ChevronDown className={`h-5 w-5 text-slate-500 transition-transform ${isOverviewExpanded ? 'rotate-180' : ''}`} />
+                    </summary>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
+                    <div className="min-w-0 min-h-[120px] bg-card border border-border rounded-xl p-4 shadow-sm flex flex-col justify-center">
+                        <div className="flex items-center justify-between mb-1">
+                            <div className="flex items-center gap-2 min-w-0">
+                                <Activity className="w-3.5 h-3.5 shrink-0 text-blue-500" />
+                                <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">Engine Activity</span>
+                            </div>
+                            <div className={`flex shrink-0 items-center gap-1 px-1.5 py-0.5 rounded-md border border-border ${socketStatus.connected ? 'bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 dark:text-emerald-400' : 'bg-rose-50 dark:bg-rose-900/20 text-rose-600 dark:text-rose-400'}`}>
+                                <div className={`w-1 h-1 rounded-full ${socketStatus.connected ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`} />
+                                <span className="text-[8px] font-black uppercase tracking-tighter">
+                                    {socketStatus.connected ? `${socketStatus.subscribedCount} LIVE` : 'OFFLINE'}
+                                </span>
+                            </div>
+                        </div>
+                        <div className="truncate text-sm font-bold text-slate-700 dark:text-slate-300" title={engineActivity}>{engineActivity || 'Ready'}</div>
+                    </div>
 
-                        {/* Bottom: Next Task */}
-                        <div className="flex flex-col justify-center pt-3">
-                            <div className="flex items-center gap-2 mb-1">
-                                <Clock className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" />
-                                <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">Next Task</span>
-                            </div>
-                            <div className="text-sm font-bold text-slate-700 dark:text-slate-300 flex items-center gap-2 truncate">
-                                <span className="truncate" title={nextAction}>{nextAction || 'Pending'}</span>
-                                <TaskTimer taskText={nextAction} />
-                            </div>
+                    <div className="min-w-0 min-h-[120px] bg-card border border-border rounded-xl p-4 shadow-sm flex flex-col justify-center">
+                        <div className="flex items-center gap-2 mb-1">
+                            <Clock className="w-3.5 h-3.5 shrink-0 text-slate-400 dark:text-slate-500" />
+                            <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">Next Task</span>
+                        </div>
+                        <div className="flex min-w-0 items-center gap-2 text-sm font-bold text-slate-700 dark:text-slate-300">
+                            <span className="truncate" title={nextAction}>{nextAction || 'Pending'}</span>
+                            <TaskTimer taskText={nextAction} />
                         </div>
                     </div>
 
-                    {/* 2. Margin Console (Required + Available) */}
-                    <div className="bg-card border border-border rounded-xl p-4 shadow-sm flex flex-col divide-y divide-border justify-center h-full gap-4">
-                        {/* Top: Required Margin */}
-                        <div className="flex flex-col justify-center pb-1">
-                            <div className="flex items-center justify-between mb-0.5">
-                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">Required Margin</span>
-                                <Shield className="w-3.5 h-3.5 text-blue-500" />
-                            </div>
-                            <div className="text-2xl font-black tracking-tighter text-foreground">
-                                <AnimatedValueText value={requiredMargin} className="" fractionDigits={2} />
-                            </div>
+                    <div className="min-w-0 min-h-[120px] bg-card border border-border rounded-xl p-4 shadow-sm flex flex-col justify-center">
+                        <div className="flex items-center justify-between mb-1">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">Required Margin</span>
+                            <Shield className="w-3.5 h-3.5 shrink-0 text-blue-500" />
                         </div>
-
-                        {/* Bottom: Available Margin */}
-                        <div className="flex flex-col justify-center pt-3">
-                            <div className="flex items-center justify-between mb-0.5">
-                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">Original Margin</span>
-                                <CheckCircle2 className={`w-3.5 h-3.5 ${availableMargin < requiredMargin ? 'text-rose-500' : 'text-emerald-500'}`} />
-                            </div>
-                            <div className={`text-2xl font-black tracking-tighter ${availableMargin < requiredMargin ? 'text-rose-600 dark:text-rose-400' : 'text-foreground'}`}>
-                                <AnimatedValueText value={availableMargin} className="" fractionDigits={2} />
-                            </div>
+                        <div className="text-xl xl:text-2xl font-black tracking-tighter text-foreground">
+                            <AnimatedValueText value={requiredMargin} className="" fractionDigits={2} />
                         </div>
                     </div>
 
-                    {/* 3. Indices Widget (Already Stacked) */}
-                    <IndicesWidget />
-                </div>
+                    <div className="min-w-0 min-h-[120px] bg-card border border-border rounded-xl p-4 shadow-sm flex flex-col justify-center">
+                        <div className="flex items-center justify-between mb-1">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">Original Margin</span>
+                            <CheckCircle2 className={`w-3.5 h-3.5 shrink-0 ${availableMargin < requiredMargin ? 'text-rose-500' : 'text-emerald-500'}`} />
+                        </div>
+                        <div className={`text-xl xl:text-2xl font-black tracking-tighter ${availableMargin < requiredMargin ? 'text-rose-600 dark:text-rose-400' : 'text-foreground'}`}>
+                            <AnimatedValueText value={availableMargin} className="" fractionDigits={2} />
+                        </div>
+                    </div>
+
+                        <IndicesWidget />
+                    </div>
+                </details>
 
 
                 {/* Cumulative P&L Chart Modal */}
