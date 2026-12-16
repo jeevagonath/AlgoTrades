@@ -159,6 +159,10 @@ export const niftyWeeklyApi = {
         const response = await apiClient.post('/nifty-weekly/enable');
         return response.data;
     },
+    manualVirtualEntry: async () => {
+        const response = await apiClient.post('/nifty-weekly/manual-virtual-entry');
+        return response.data;
+    },
     disable: async () => {
         const response = await apiClient.post('/nifty-weekly/disable');
         return response.data;

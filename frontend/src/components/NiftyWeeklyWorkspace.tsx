@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import axios from 'axios';
 import { AlertTriangle, Play, Power, Save, Shield, Square } from 'lucide-react';
 import { niftyWeeklyApi } from '@/services/api.service';
 import { socketService } from '@/services/socket.service';
@@ -83,6 +84,7 @@ export function NiftyWeeklyWorkspace() {
     const [logs, setLogs] = useState<StrategyLog[]>([]);
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
+    const [startingVirtualEntry, setStartingVirtualEntry] = useState(false);
     const [error, setError] = useState('');
     const activeRun = engine?.activeRun || null;
     const activeMode = engine?.activeRun?.mode || engine?.config.MODE || 'VIRTUAL';
@@ -159,6 +161,25 @@ export function NiftyWeeklyWorkspace() {
         }
     };
 
+    const initiateVirtualEntry = async () => {
+        if (!window.confirm(
+            'Initiate a virtual trade now using the strategy entry logic? This bypasses the scheduled entry date/time, requires an active NSE session, and sends no broker orders.'
+        )) return;
+        setStartingVirtualEntry(true);
+        try {
+            const response = await niftyWeeklyApi.manualVirtualEntry();
+            setEngine(response.data);
+            setError('');
+        } catch (requestError) {
+            const message = axios.isAxiosError(requestError)
+                ? requestError.response?.data?.message || requestError.message
+                : requestError instanceof Error ? requestError.message : String(requestError);
+            setError(message);
+        } finally {
+            setStartingVirtualEntry(false);
+        }
+    };
+
     const disable = async () => {
         try {
             const response = await niftyWeeklyApi.disable();
@@ -205,6 +226,16 @@ export function NiftyWeeklyWorkspace() {
                         : 'bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-200'}`}>
                         {activeMode === 'VIRTUAL' ? 'VIRTUAL PAPER' : 'LIVE ORDERS'}
                     </span>
+                    {engine?.config.MODE === 'VIRTUAL' && !activeRun && (
+                        <button
+                            type="button"
+                            onClick={() => void initiateVirtualEntry()}
+                            disabled={loading || startingVirtualEntry || engine.status === 'SETUP_REQUIRED'}
+                            className="inline-flex items-center gap-2 rounded-lg border border-sky-300 px-4 py-2 text-xs font-bold text-sky-800 hover:bg-sky-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-sky-800 dark:text-sky-200 dark:hover:bg-sky-900/20"
+                        >
+                            <Play className="h-4 w-4" /> {startingVirtualEntry ? 'Starting…' : 'Initiate virtual trade now'}
+                        </button>
+                    )}
                     {!engine?.enabled ? (
                         <button
                             type="button"

@@ -1952,7 +1952,7 @@ The NIFTY Monthly Futures + Weekly PE strategy runs beside the existing Iron Con
 - The engine's execution mode is persisted with its configuration and defaults to `VIRTUAL`. Virtual mode uses live Shoonya quotes to simulate fills and P&L, and never submits broker entry or exit orders. It does not run broker margin checks.
 - `LIVE` mode submits real Shoonya orders. Switching modes requires the engine to be disabled and no active portfolio; starting LIVE mode requires an explicit dashboard confirmation. Both modes require a Shoonya connection for live market data.
 - The engine reads NIFTY option expiry dates from the live NSE contract-info endpoint and F&O holidays from NSE's trading holiday master. It counts back the configured number of weekdays excluding NSE holidays.
-- Entry is attempted only on the calculated trading date, at or after the configured IST entry time, and before market close. A missed entry date is not replayed later.
+- Scheduled entry is attempted only on the calculated trading date, at or after the configured IST entry time, and before market close. A missed entry date is not replayed later. In VIRTUAL mode, the dashboard also offers a manual entry that bypasses the scheduled date/time but still requires an active NSE session and live quotes.
 - Entry uses the nearest NIFTY PE strike available in the Shoonya NFO option-chain contract master and the exact `ATM + distance` PE with the same weekly expiry.
 - Entry submission order is ATM PE first, additional `ATM + distance` PE second, and monthly futures last.
 - Futures are selected from Shoonya NFO contracts with NIFTY/FUTIDX metadata, using the current calendar month's expiry when available and the next available monthly expiry after it expires.
@@ -1975,6 +1975,6 @@ Apply `backend/supabase/migrations/20261216_add_nifty_weekly_strategy.sql` befor
 - `nifty_weekly_strategy_runs` — one persistent execution row per weekly expiry, including leg and broker order reconciliation.
 - `nifty_weekly_strategy_logs` — strategy-specific audit events and errors.
 
-The API is isolated under `/api/nifty-weekly`: `GET /state`, `GET /logs`, `GET /runs`, `PUT /config`, `POST /enable`, `POST /disable` and `POST /exit`.
+The API is isolated under `/api/nifty-weekly`: `GET /state`, `GET /logs`, `GET /runs`, `PUT /config`, `POST /enable`, `POST /manual-virtual-entry`, `POST /disable` and `POST /exit`.
 
 The dashboard charge calculation uses the application's current estimated NFO fee schedule; exchange/broker rates can change. Confirm the rate assumptions with the broker before relying on fee-adjusted thresholds.

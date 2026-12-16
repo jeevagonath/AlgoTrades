@@ -60,6 +60,7 @@ interface NiftyLeg {
 
 interface NiftyRun {
     mode: ExecutionMode;
+    entrySource?: 'SCHEDULED' | 'MANUAL';
     weeklyExpiry: string;
     entryDate: string;
     entrySpot: number;
@@ -291,6 +292,52 @@ class NiftyWeeklyEngine {
         }
     }
 
+    async manualVirtualEntry(): Promise<EngineState> {
+        if (this.state.config.MODE !== 'VIRTUAL') {
+            throw new Error('Manual entry is available only in VIRTUAL mode');
+        }
+        if (this.isTicking) throw new Error('The engine is already processing; retry the virtual entry shortly');
+        if (this.state.activeRun) throw new Error('A NIFTY weekly portfolio is already active');
+
+        const previousStatus = this.state.status;
+        this.isTicking = true;
+        this.state.status = 'PREPARING';
+        try {
+            if (!shoonya.isLoggedIn()) {
+                throw new Error('Shoonya is not connected. Log in to retrieve live quotes for paper trading.');
+            }
+            const schedule = await this.getSchedule();
+            if (!(await this.isNseTradingSession(new Date()))) {
+                throw new Error('Manual virtual entry requires an active NSE trading session and live market quotes.');
+            }
+            const priorRun = await db.getNiftyWeeklyRun(schedule.expiryDate);
+            if (priorRun) {
+                throw new Error(`A strategy run already exists for weekly expiry ${schedule.expiry}; duplicate entry prevented.`);
+            }
+
+            this.state.lastError = null;
+            await this.log(schedule.expiryDate, 'info', 'Manual virtual entry requested; scheduled entry date and time are being bypassed');
+            await this.enter(schedule, 'MANUAL');
+            const startedRun = this.getState().activeRun;
+            if (!startedRun || startedRun.weeklyExpiry !== schedule.expiryDate) {
+                throw new Error(`Virtual entry was not started for weekly expiry ${schedule.expiry}.`);
+            }
+            return this.getState();
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            this.state.lastError = message;
+            await this.log(null, 'error', `Manual virtual entry failed: ${message}`);
+            throw error;
+        } finally {
+            if (!this.state.activeRun && ['PREPARING', 'WAITING_FOR_ENTRY'].includes(this.state.status)) {
+                this.state.status = previousStatus;
+            }
+            this.state.updatedAt = new Date().toISOString();
+            this.emitState();
+            this.isTicking = false;
+        }
+    }
+
     private validateConfig(config: NiftyWeeklyConfig): NiftyWeeklyConfig {
         if (config.MODE !== 'VIRTUAL' && config.MODE !== 'LIVE') {
             throw new Error('MODE must be VIRTUAL or LIVE');
@@ -423,7 +470,10 @@ class NiftyWeeklyEngine {
         };
     }
 
-    private async enter(schedule: { expiry: string; expiryDate: string; entryDate: string }): Promise<void> {
+    private async enter(
+        schedule: { expiry: string; expiryDate: string; entryDate: string },
+        entrySource: 'SCHEDULED' | 'MANUAL' = 'SCHEDULED'
+    ): Promise<void> {
         if (!shoonya.isLoggedIn()) throw new Error('Shoonya disconnected; no entry orders were sent');
 
         const selected = await this.selectInstruments(schedule.expiry);
@@ -433,7 +483,7 @@ class NiftyWeeklyEngine {
             this.state.availableMargin = 0;
             this.state.requiredMargin = 0;
         }
-        if (!this.state.enabled) {
+        if (!this.state.enabled && entrySource === 'SCHEDULED') {
             this.state.status = 'DISABLED';
             await this.log(schedule.expiryDate, 'warning', 'Entry cancelled before order submission because the engine was disabled');
             return;
@@ -441,8 +491,9 @@ class NiftyWeeklyEngine {
 
         const run: NiftyRun = {
             mode: this.state.config.MODE,
+            entrySource,
             weeklyExpiry: schedule.expiryDate,
-            entryDate: schedule.entryDate,
+            entryDate: entrySource === 'MANUAL' ? istDateKey(new Date()) : schedule.entryDate,
             entrySpot: selected.spot,
             positions: selected.positions,
             netPnl: 0,
@@ -486,7 +537,7 @@ class NiftyWeeklyEngine {
         this.state.status = run.mode === 'VIRTUAL' ? 'ACTIVE' : 'ENTERING';
         this.state.nextWeeklyExpiry = schedule.expiry;
         this.state.entryDate = schedule.entryDate;
-        if (!this.state.enabled && run.mode === 'LIVE') {
+        if (!this.state.enabled && entrySource === 'SCHEDULED' && run.mode === 'LIVE') {
             await db.updateNiftyWeeklyRun(schedule.expiryDate, 'FAILED', run);
             this.state.activeRun = null;
             this.state.status = 'DISABLED';

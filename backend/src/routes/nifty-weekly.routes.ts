@@ -40,6 +40,15 @@ export async function niftyWeeklyRoutes(app: FastifyInstance) {
         }
     });
 
+    app.post('/manual-virtual-entry', async (_request, reply) => {
+        try {
+            return { status: 'success', data: await niftyWeeklyEngine.manualVirtualEntry() };
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            return reply.code(400).send({ status: 'error', message });
+        }
+    });
+
     app.post('/disable', async () => ({
         status: 'success',
         data: await niftyWeeklyEngine.disable()
