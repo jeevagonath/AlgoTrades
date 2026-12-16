@@ -1937,4 +1937,44 @@ The system provides a configurable, Supabase-backed, broker-integrated NIFTY wee
 - Broker, position, alert and trade-history persistence.
 - Telegram and real-time web/mobile notifications.
 
+The separate NIFTY Monthly Futures + Weekly PE engine is documented in Section 32 and uses its own execution and persistence path.
+
 Live trading should only be enabled after review of the identified implementation risks, broker fill behavior, partial-execution handling and authentication/multi-user isolation.
+
+---
+
+## 32. Isolated NIFTY Monthly Futures + Weekly PE Engine
+
+The NIFTY Monthly Futures + Weekly PE strategy runs beside the existing Iron Condor engine. It has a separate route prefix, Supabase tables, order remarks, execution ledger, positions, logs, configuration and dashboard workspace. It does not read or write the legacy `strategy_state`, `positions`, `order_book` or `system_logs` tables.
+
+### 32.1 Runtime and entry schedule
+
+- The engine's execution mode is persisted with its configuration and defaults to `VIRTUAL`. Virtual mode uses live Shoonya quotes to simulate fills and P&L, and never submits broker entry or exit orders. It does not run broker margin checks.
+- `LIVE` mode submits real Shoonya orders. Switching modes requires the engine to be disabled and no active portfolio; starting LIVE mode requires an explicit dashboard confirmation. Both modes require a Shoonya connection for live market data.
+- The engine reads NIFTY option expiry dates from the live NSE contract-info endpoint and F&O holidays from NSE's trading holiday master. It counts back the configured number of weekdays excluding NSE holidays.
+- Entry is attempted only on the calculated trading date, at or after the configured IST entry time, and before market close. A missed entry date is not replayed later.
+- Entry uses the nearest NIFTY PE strike available in the Shoonya NFO option-chain contract master and the exact `ATM + distance` PE with the same weekly expiry.
+- Entry submission order is ATM PE first, additional `ATM + distance` PE second, and monthly futures last.
+- Futures are selected from Shoonya NFO contracts with NIFTY/FUTIDX metadata, using the current calendar month's expiry when available and the next available monthly expiry after it expires.
+- Before a LIVE entry, the engine validates contract tokens, expiry dates, strikes, lot sizes, live prices and broker margin for the three-leg basket. Virtual entries validate instruments and live prices, then record paper fills at the observed quotes.
+
+### 32.2 Portfolio lifecycle and recovery
+
+- A unique weekly-expiry database key is claimed before an entry. LIVE broker requests have strategy-specific remarks and persisted intent/order IDs, so a restart does not blindly repeat an order. Virtual fills and exits are persisted in the same isolated strategy ledger and are marked with their execution mode.
+- LIVE entry quantities and average prices are reconciled from Shoonya's trade book. An incomplete entry cancels remaining entry quantities and exits only the confirmed fills. Virtual entry/exit prices use live quotes; those fills do not appear in the broker's trade book.
+- Net P&L combines realized and unrealized P&L across the futures and both puts, less estimated brokerage, exchange fees, GST, SEBI fees, stamp duty and sell-side STT.
+- The configured target and maximum loss trigger exits for every open leg. LIVE exits are reconciled from broker fills; virtual exits are simulated at fresh live quotes. In either mode, open quantity remains persisted until the exit path is confirmed.
+- If neither threshold is reached, the entire portfolio exits at 15:00 IST on weekly expiry. The next cycle waits for its own calculated entry date.
+- Disabling prevents new entries but continues monitoring and managing any open portfolio. Manual exit is available from the isolated workspace.
+
+### 32.3 Persistence and API
+
+Apply `backend/supabase/migrations/20261216_add_nifty_weekly_strategy.sql` before using this engine. It creates:
+
+- `nifty_weekly_strategy_config` — enablement and strategy parameters.
+- `nifty_weekly_strategy_runs` — one persistent execution row per weekly expiry, including leg and broker order reconciliation.
+- `nifty_weekly_strategy_logs` — strategy-specific audit events and errors.
+
+The API is isolated under `/api/nifty-weekly`: `GET /state`, `GET /logs`, `GET /runs`, `PUT /config`, `POST /enable`, `POST /disable` and `POST /exit`.
+
+The dashboard charge calculation uses the application's current estimated NFO fee schedule; exchange/broker rates can change. Confirm the rate assumptions with the broker before relying on fee-adjusted thresholds.

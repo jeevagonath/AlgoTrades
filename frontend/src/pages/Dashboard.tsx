@@ -11,6 +11,7 @@ import { CalendarHeatmap } from '@/components/CalendarHeatmap';
 import { PositionDetailsModal } from '@/components/PositionDetailsModal';
 import { OptionChain } from '@/components/OptionChain';
 import { IndicesWidget } from '@/components/IndicesWidget';
+import { NiftyWeeklyWorkspace } from '@/components/NiftyWeeklyWorkspace';
 import { useTheme } from '@/hooks/useTheme';
 import { Sun, Moon } from 'lucide-react';
 import APITester from './APITester';
@@ -361,7 +362,7 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
     const [isExpiryDay, setIsExpiryDay] = useState(false);
 
     const [activeTab, setActiveTab] = useState<'positions' | 'orders' | 'logs' | 'alerts' | 'pnl' | 'api' | 'option-chain'>('positions');
-    const [selectedInstrument, setSelectedInstrument] = useState<'NIFTY' | 'CRUDE'>('NIFTY');
+    const [selectedInstrument, setSelectedInstrument] = useState<'NIFTY' | 'NIFTY_FUTURES'>('NIFTY');
     const [showMobileNav, setShowMobileNav] = useState(false);
     const [isOverviewExpanded, setIsOverviewExpanded] = useState(false);
     const [isWideOverview, setIsWideOverview] = useState(() =>
@@ -432,7 +433,7 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
         return () => mediaQuery.removeEventListener('change', updateWideLayout);
     }, []);
 
-    const handleInstrumentChange = (instrument: 'NIFTY' | 'CRUDE') => {
+    const handleInstrumentChange = (instrument: 'NIFTY' | 'NIFTY_FUTURES') => {
         setSelectedInstrument(instrument);
         setShowMobileNav(false);
         setIsOverviewExpanded(false);
@@ -1336,20 +1337,14 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                         <button
                             type="button"
                             role="tab"
-                            aria-selected={selectedInstrument === 'CRUDE'}
-                            onClick={() => handleInstrumentChange('CRUDE')}
-                            className={`px-5 py-2 rounded-lg text-xs font-bold transition-colors ${selectedInstrument === 'CRUDE'
+                            aria-selected={selectedInstrument === 'NIFTY_FUTURES'}
+                            onClick={() => handleInstrumentChange('NIFTY_FUTURES')}
+                            className={`px-5 py-2 rounded-lg text-xs font-bold transition-colors ${selectedInstrument === 'NIFTY_FUTURES'
                                 ? 'bg-blue-600 text-white shadow-sm'
                                 : 'text-slate-500 dark:text-slate-400 hover:text-foreground hover:bg-card'
                                 }`}
                         >
-                            Crude Oil
-                            <span className={`ml-2 rounded-full px-2 py-0.5 text-[9px] uppercase tracking-wide ${selectedInstrument === 'CRUDE'
-                                ? 'bg-white/15 text-blue-50'
-                                : 'bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300'
-                                }`}>
-                                Setup pending
-                            </span>
+                            NIFTY Futures
                         </button>
                     </div>
                 </div>
@@ -1974,49 +1969,7 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                 </div>
                     </div>
                 ) : (
-                    <section className="space-y-6" aria-labelledby="crude-oil-title">
-                        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
-                            <div>
-                                <h1 id="crude-oil-title" className="text-2xl font-black tracking-tight text-foreground">Crude Oil Options</h1>
-                                <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">MCX strategy workspace · Separate from NIFTY</p>
-                            </div>
-                            <span className="inline-flex items-center gap-2 self-start rounded-full border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
-                                <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
-                                Not configured
-                            </span>
-                        </div>
-
-                        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                            <div className="bg-card border border-border rounded-xl p-5 shadow-sm">
-                                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">Instrument</div>
-                                <div className="mt-2 text-lg font-bold text-foreground">MCX Crude Oil</div>
-                                <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">Options</div>
-                            </div>
-                            <div className="bg-card border border-border rounded-xl p-5 shadow-sm">
-                                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">Market data</div>
-                                <div className="mt-2 text-lg font-bold text-slate-500 dark:text-slate-400">Not connected</div>
-                                <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">No Crude prices are shown in this UI-only view</div>
-                            </div>
-                            <div className="bg-card border border-border rounded-xl p-5 shadow-sm">
-                                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">Strategy engine</div>
-                                <div className="mt-2 text-lg font-bold text-amber-600 dark:text-amber-400">Awaiting rules</div>
-                                <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">No orders or controls are connected</div>
-                            </div>
-                        </div>
-
-                        <div className="rounded-xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/70 dark:bg-blue-950/30 p-6">
-                            <div className="flex items-start gap-3">
-                                <Activity className="mt-0.5 h-5 w-5 shrink-0 text-blue-600 dark:text-blue-400" />
-                                <div>
-                                    <h2 className="font-bold text-foreground">Crude Oil strategy setup</h2>
-                                    <p className="mt-1 max-w-3xl text-sm leading-6 text-slate-600 dark:text-slate-300">
-                                        This workspace is a UI-only placeholder. It does not display or control NIFTY positions, and Crude market data and order controls are not connected.
-                                        Crude entry, exit, sizing, expiry, and risk rules must be defined before the strategy can be connected.
-                                    </p>
-                                </div>
-                            </div>
-                        </div>
-                    </section>
+                    <NiftyWeeklyWorkspace />
                 )}
             </main >
 

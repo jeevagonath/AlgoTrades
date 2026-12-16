@@ -1,0 +1,67 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+    calculateEntryDate,
+    orderNiftyEntryLegs,
+    parseNseDate,
+    selectMonthlyFuture,
+    selectNearestStrike
+} from './nifty.weekly.strategy';
+
+test('calculates four trading sessions before a Tuesday weekly expiry', () => {
+    assert.equal(calculateEntryDate('20-OCT-2026', [], 4), '2026-10-14');
+});
+
+test('skips NSE holidays as well as weekends when calculating entry day', () => {
+    assert.equal(calculateEntryDate('20-OCT-2026', ['2026-10-16'], 4), '2026-10-13');
+});
+
+test('parses two and four digit years as UTC exchange dates', () => {
+    assert.equal(parseNseDate('13-JAN-26').toISOString(), '2026-01-13T00:00:00.000Z');
+    assert.equal(parseNseDate('13-JAN-2026').toISOString(), '2026-01-13T00:00:00.000Z');
+});
+
+test('selects the nearest available PE strike from the exchange chain', () => {
+    assert.equal(selectNearestStrike([25400, 25450, 25500], 25476), 25500);
+    assert.equal(selectNearestStrike([25500, 25450], 25475), 25500);
+});
+
+test('orders both PE buys before the monthly futures buy', () => {
+    const legs = [
+        { role: 'MONTHLY_FUTURES' as const, symbol: 'NIFTY-FUT' },
+        { role: 'ATM_PE' as const, symbol: 'NIFTY-ATM-PE' },
+        { role: 'ADDITIONAL_PE' as const, symbol: 'NIFTY-PLUS-100-PE' }
+    ];
+
+    assert.deepEqual(
+        orderNiftyEntryLegs(legs).map(leg => leg.role),
+        ['ATM_PE', 'ADDITIONAL_PE', 'MONTHLY_FUTURES']
+    );
+    assert.deepEqual(legs.map(leg => leg.role), ['MONTHLY_FUTURES', 'ATM_PE', 'ADDITIONAL_PE']);
+});
+
+test('selects the current month futures contract and rolls forward after expiry', () => {
+    const contracts = [
+        { expiry: '24-DEC-2026', symbol: 'NIFTY26DECFUT' },
+        { expiry: '28-JAN-2027', symbol: 'NIFTY27JANFUT' }
+    ];
+    assert.equal(
+        selectMonthlyFuture(contracts, new Date('2026-12-10T09:30:00+05:30')).symbol,
+        'NIFTY26DECFUT'
+    );
+    assert.equal(
+        selectMonthlyFuture(contracts, new Date('2026-12-25T09:30:00+05:30')).symbol,
+        'NIFTY27JANFUT'
+    );
+});
+
+test('uses the Indian exchange date when selecting the current month contract', () => {
+    const contracts = [
+        { expiry: '24-DEC-2026', symbol: 'NIFTY26DECFUT' },
+        { expiry: '28-JAN-2027', symbol: 'NIFTY27JANFUT' }
+    ];
+    assert.equal(
+        selectMonthlyFuture(contracts, new Date('2026-12-31T20:00:00Z')).symbol,
+        'NIFTY27JANFUT'
+    );
+});

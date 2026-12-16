@@ -17,6 +17,8 @@ class NseService {
         data: string[];
         fetchedDate: string;
     } | null = null;
+    private readonly liveExpiryCache = new Map<string, { data: string[]; fetchedDate: string }>();
+    private readonly holidayCache = new Map<number, { dates: string[]; fetchedAt: number }>();
 
     // ── Shared Chrome-like browser headers ────────────────────────────────────
     private readonly browserHeaders = {
@@ -181,6 +183,23 @@ class NseService {
         }
     }
 
+    async getLiveExpiries(symbol: string = 'NIFTY'): Promise<string[]> {
+        const today = new Date();
+        const cached = this.liveExpiryCache.get(symbol.toUpperCase());
+        if (
+            cached &&
+            this.isSameDay(new Date(cached.fetchedDate), today)
+        ) {
+            return cached.data;
+        }
+        const expiries = await this.fetchExpiriesWithRetry(symbol);
+        this.liveExpiryCache.set(symbol.toUpperCase(), {
+            data: expiries,
+            fetchedDate: new Date().toISOString()
+        });
+        return expiries;
+    }
+
     private async fetchExpiriesWithRetry(symbol: string, retryCount = 0): Promise<string[]> {
         if (this.isSessionStale() || retryCount > 0) {
             await this.initSession();
@@ -294,6 +313,51 @@ class NseService {
             console.error('[NSE] Failed to fetch spot price:', error.message);
             return null;
         }
+    }
+
+    async getTradingHolidays(year: number): Promise<string[]> {
+        const cached = this.holidayCache.get(year);
+        if (cached && Date.now() - cached.fetchedAt < 12 * 60 * 60 * 1000) {
+            return cached.dates;
+        }
+
+        if (this.isSessionStale() && !(await this.initSession())) {
+            throw new Error('NSE session could not be established for the trading calendar');
+        }
+
+        const response = await this.axiosInstance.get('/api/holiday-master?type=trading', {
+            headers: this.ajaxHeaders
+        });
+        if (this.isHtmlResponse(response.data)) {
+            throw new Error('NSE returned HTML instead of the trading calendar');
+        }
+
+        const holidayGroups = response.data?.FO || response.data?.fo || response.data?.data?.FO;
+        if (!Array.isArray(holidayGroups)) {
+            throw new Error('NSE trading calendar response did not contain the F&O holiday list');
+        }
+
+        const dates = holidayGroups.map((holiday: any) => {
+            const value = String(holiday.tradingDate || holiday.date || '').trim();
+            const match = /^(\d{1,2})-([A-Z]{3})-(\d{4})$/i.exec(value);
+            if (!match) {
+                throw new Error(`Unrecognized NSE holiday date: ${value || '(empty)'}`);
+            }
+
+            const months: Record<string, string> = {
+                JAN: '01', FEB: '02', MAR: '03', APR: '04', MAY: '05', JUN: '06',
+                JUL: '07', AUG: '08', SEP: '09', OCT: '10', NOV: '11', DEC: '12'
+            };
+            const month = months[match[2].toUpperCase()];
+            if (!month) throw new Error(`Unrecognized NSE holiday month: ${value}`);
+            return `${match[3]}-${month}-${match[1].padStart(2, '0')}`;
+        }).filter((date: string) => date.startsWith(`${year}-`));
+
+        if (dates.length === 0) {
+            throw new Error(`NSE trading calendar did not provide F&O holidays for ${year}`);
+        }
+        this.holidayCache.set(year, { dates, fetchedAt: Date.now() });
+        return dates;
     }
 }
 

@@ -565,6 +565,17 @@ class ShoonyaService {
         });
     }
 
+    async cancelOrder(orderId: string) {
+        if (!this.api.cancel_order) {
+            throw new Error('API cancel_order method not found');
+        }
+        const result = await this.api.cancel_order(orderId);
+        if (!result || result.stat !== 'Ok') {
+            throw new Error(result?.emsg || `Shoonya did not cancel order ${orderId}`);
+        }
+        return result;
+    }
+
     getSessionDetails() {
         return this.session;
     }
@@ -586,6 +597,20 @@ class ShoonyaService {
                     resolve([]);
                 });
         });
+    }
+
+    async getOrderBookStrict(): Promise<any[]> {
+        if (!this.api.get_orderbook) {
+            throw new Error('Shoonya OrderBook method is unavailable');
+        }
+        const result = await this.api.get_orderbook();
+        if (!Array.isArray(result)) {
+            throw new Error(result?.emsg || 'Shoonya returned an invalid OrderBook response');
+        }
+        if (result.some((row: any) => row?.stat === 'Not_Ok')) {
+            throw new Error(result.find((row: any) => row?.stat === 'Not_Ok')?.emsg || 'Shoonya OrderBook request failed');
+        }
+        return result;
     }
 
     async getTradeBook(): Promise<any[]> {

@@ -118,6 +118,107 @@ export const db = {
         }
     },
 
+    async getNiftyWeeklyConfig() {
+        const { data, error } = await supabase
+            .from('nifty_weekly_strategy_config')
+            .select('enabled, config')
+            .eq('id', 'default')
+            .maybeSingle();
+        if (error) throw new Error(`Could not load NIFTY weekly strategy config: ${error.message}`);
+        return data;
+    },
+
+    async saveNiftyWeeklyConfig(enabled: boolean, config: object) {
+        const { data, error } = await supabase
+            .from('nifty_weekly_strategy_config')
+            .upsert({
+                id: 'default',
+                enabled,
+                config,
+                updated_at: new Date().toISOString()
+            })
+            .select('enabled, config')
+            .single();
+        if (error) throw new Error(`Could not save NIFTY weekly strategy config: ${error.message}`);
+        return data;
+    },
+
+    async getNiftyWeeklyRun(expiry: string) {
+        const { data, error } = await supabase
+            .from('nifty_weekly_strategy_runs')
+            .select('weekly_expiry, status, data')
+            .eq('weekly_expiry', expiry)
+            .maybeSingle();
+        if (error) throw new Error(`Could not load NIFTY weekly run: ${error.message}`);
+        return data;
+    },
+
+    async getActiveNiftyWeeklyRun() {
+        const { data, error } = await supabase
+            .from('nifty_weekly_strategy_runs')
+            .select('weekly_expiry, status, data')
+            .in('status', ['ENTERING', 'ACTIVE', 'EXITING'])
+            .order('weekly_expiry', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+        if (error) throw new Error(`Could not load active NIFTY weekly run: ${error.message}`);
+        return data;
+    },
+
+    async createNiftyWeeklyRun(expiry: string, status: string, data: object) {
+        const { data: row, error } = await supabase
+            .from('nifty_weekly_strategy_runs')
+            .insert({
+                weekly_expiry: expiry,
+                status,
+                data,
+                updated_at: new Date().toISOString()
+            })
+            .select('weekly_expiry, status, data')
+            .single();
+        if (error?.code === '23505') return null;
+        if (error) throw new Error(`Could not create NIFTY weekly run: ${error.message}`);
+        return row;
+    },
+
+    async updateNiftyWeeklyRun(expiry: string, status: string, data: object) {
+        const { data: row, error } = await supabase
+            .from('nifty_weekly_strategy_runs')
+            .update({ status, data, updated_at: new Date().toISOString() })
+            .eq('weekly_expiry', expiry)
+            .select('weekly_expiry, status, data')
+            .single();
+        if (error) throw new Error(`Could not update NIFTY weekly run: ${error.message}`);
+        return row;
+    },
+
+    async getNiftyWeeklyRuns(limit: number = 30) {
+        const { data, error } = await supabase
+            .from('nifty_weekly_strategy_runs')
+            .select('weekly_expiry, status, data, updated_at')
+            .order('weekly_expiry', { ascending: false })
+            .limit(limit);
+        if (error) throw new Error(`Could not load NIFTY weekly run history: ${error.message}`);
+        return data || [];
+    },
+
+    async addNiftyWeeklyLog(expiry: string | null, level: string, message: string) {
+        const { error } = await supabase
+            .from('nifty_weekly_strategy_logs')
+            .insert({ weekly_expiry: expiry, level, message });
+        if (error) throw new Error(`Could not save NIFTY weekly strategy log: ${error.message}`);
+    },
+
+    async getNiftyWeeklyLogs(limit: number = 100) {
+        const { data, error } = await supabase
+            .from('nifty_weekly_strategy_logs')
+            .select('weekly_expiry, level, message, created_at')
+            .order('created_at', { ascending: false })
+            .limit(limit);
+        if (error) throw new Error(`Could not load NIFTY weekly strategy logs: ${error.message}`);
+        return data || [];
+    },
+
     async logOrder(order: any, uid?: string) {
         const { data, error } = await supabase
             .from('order_book')

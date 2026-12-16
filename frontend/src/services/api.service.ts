@@ -138,4 +138,35 @@ export const strategyApi = {
     },
 };
 
+export const niftyWeeklyApi = {
+    getState: async () => {
+        const response = await apiClient.get('/nifty-weekly/state');
+        return response.data.data;
+    },
+    getLogs: async () => {
+        const response = await apiClient.get('/nifty-weekly/logs');
+        return response.data.data;
+    },
+    getRuns: async () => {
+        const response = await apiClient.get('/nifty-weekly/runs');
+        return response.data.data;
+    },
+    updateConfig: async (config: object) => {
+        const response = await apiClient.put('/nifty-weekly/config', config);
+        return response.data;
+    },
+    enable: async () => {
+        const response = await apiClient.post('/nifty-weekly/enable');
+        return response.data;
+    },
+    disable: async () => {
+        const response = await apiClient.post('/nifty-weekly/disable');
+        return response.data;
+    },
+    exit: async () => {
+        const response = await apiClient.post('/nifty-weekly/exit');
+        return response.data;
+    },
+};
+
 export default apiClient;

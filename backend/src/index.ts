@@ -9,7 +9,9 @@ import { authRoutes } from './routes/auth.routes';
 import { strategyRoutes } from './routes/strategy.routes';
 import { analyticsRoutes } from './routes/analytics.routes';
 import { proxyRoutes } from './routes/proxy.routes';
+import { niftyWeeklyRoutes } from './routes/nifty-weekly.routes';
 import { strategyEngine } from './services/strategy.engine';
+import { niftyWeeklyEngine } from './services/nifty.weekly.engine';
 import { socketService } from './services/socket.service';
 import { shoonya } from './services/shoonya.service';
 import { setCachedPublicIp } from './lib/publicIp';
@@ -40,6 +42,7 @@ app.setErrorHandler((error: any, request, reply) => {
 // Setup Routes
 app.register(authRoutes, { prefix: '/api/auth' });
 app.register(strategyRoutes, { prefix: '/api/strategy' });
+app.register(niftyWeeklyRoutes, { prefix: '/api/nifty-weekly' });
 app.register(analyticsRoutes, { prefix: '/api/analytics' });
 app.register(proxyRoutes); // No prefix, already has /api/proxy in route
 
@@ -94,6 +97,9 @@ const start = async () => {
         console.log('[System] Resuming strategy engine...');
         await strategyEngine.resume();
         console.log('[System] Strategy engine resumed.');
+        console.log('[System] Resuming isolated NIFTY weekly futures + PE engine...');
+        await niftyWeeklyEngine.resume();
+        console.log('[System] NIFTY weekly engine startup completed.');
 
     } catch (err) {
         console.error('[System] FATAL: Failed to start server:', err);
