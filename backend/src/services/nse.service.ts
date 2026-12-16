@@ -11,6 +11,8 @@ class NseService {
     private jar: CookieJar;
     private initialized = false;
     private lastInitTime = 0;
+    private sessionInitPromise: Promise<boolean> | null = null;
+    private lastSessionInitError: string | null = null;
 
     // Cache for expiry dates
     private expiryCache: {
@@ -78,6 +80,20 @@ class NseService {
         return !this.initialized || Date.now() - this.lastInitTime > SESSION_TTL_MS;
     }
 
+    private async ensureSession(force = false): Promise<boolean> {
+        if (!force && !this.isSessionStale()) return true;
+
+        if (!this.sessionInitPromise) {
+            this.sessionInitPromise = this.initSession();
+        }
+        const pending = this.sessionInitPromise;
+        try {
+            return await pending;
+        } finally {
+            if (this.sessionInitPromise === pending) this.sessionInitPromise = null;
+        }
+    }
+
     // ── Session initialisation ─────────────────────────────────────────────────
 
     /**
@@ -92,6 +108,7 @@ class NseService {
         try {
             console.log('[NSE] Initialising session...');
             this.initialized = false;
+            this.lastSessionInitError = null;
             this.jar.removeAllCookiesSync();
 
             // Step 1: Homepage
@@ -145,7 +162,8 @@ class NseService {
             console.log('[NSE] Session initialised successfully');
             return true;
         } catch (error: any) {
-            console.error('[NSE] Session init failed:', error.message);
+            this.lastSessionInitError = error instanceof Error ? error.message : String(error);
+            console.error('[NSE] Session init failed:', this.lastSessionInitError);
             return false;
         }
     }
@@ -202,7 +220,7 @@ class NseService {
 
     private async fetchExpiriesWithRetry(symbol: string, retryCount = 0): Promise<string[]> {
         if (this.isSessionStale() || retryCount > 0) {
-            await this.initSession();
+            await this.ensureSession(retryCount > 0);
         }
 
         try {
@@ -265,9 +283,11 @@ class NseService {
 
     private async fetchOptionChainWithRetry(symbol: string, retryCount = 0): Promise<any> {
         if (this.isSessionStale() || retryCount > 0) {
-            const ok = await this.initSession();
+            const ok = await this.ensureSession(retryCount > 0);
             if (!ok && retryCount >= 2) {
-                throw new Error('NSE session could not be established after multiple attempts');
+                throw new Error(
+                    `NSE session could not be established after multiple attempts: ${this.lastSessionInitError || 'unknown initialization error'}`
+                );
             }
         }
 
@@ -321,43 +341,60 @@ class NseService {
             return cached.dates;
         }
 
-        if (this.isSessionStale() && !(await this.initSession())) {
-            throw new Error('NSE session could not be established for the trading calendar');
-        }
-
-        const response = await this.axiosInstance.get('/api/holiday-master?type=trading', {
-            headers: this.ajaxHeaders
-        });
-        if (this.isHtmlResponse(response.data)) {
-            throw new Error('NSE returned HTML instead of the trading calendar');
-        }
-
-        const holidayGroups = response.data?.FO || response.data?.fo || response.data?.data?.FO;
-        if (!Array.isArray(holidayGroups)) {
-            throw new Error('NSE trading calendar response did not contain the F&O holiday list');
-        }
-
-        const dates = holidayGroups.map((holiday: any) => {
-            const value = String(holiday.tradingDate || holiday.date || '').trim();
-            const match = /^(\d{1,2})-([A-Z]{3})-(\d{4})$/i.exec(value);
-            if (!match) {
-                throw new Error(`Unrecognized NSE holiday date: ${value || '(empty)'}`);
+        let lastRequestError: unknown;
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+            if (this.isSessionStale() || attempt > 0) {
+                await this.ensureSession(attempt > 0);
             }
 
-            const months: Record<string, string> = {
-                JAN: '01', FEB: '02', MAR: '03', APR: '04', MAY: '05', JUN: '06',
-                JUL: '07', AUG: '08', SEP: '09', OCT: '10', NOV: '11', DEC: '12'
-            };
-            const month = months[match[2].toUpperCase()];
-            if (!month) throw new Error(`Unrecognized NSE holiday month: ${value}`);
-            return `${match[3]}-${month}-${match[1].padStart(2, '0')}`;
-        }).filter((date: string) => date.startsWith(`${year}-`));
+            try {
+                const response = await this.axiosInstance.get('/api/holiday-master?type=trading', {
+                    headers: this.ajaxHeaders
+                });
+                if (this.isHtmlResponse(response.data)) {
+                    throw new Error('NSE returned HTML instead of the trading calendar');
+                }
 
-        if (dates.length === 0) {
-            throw new Error(`NSE trading calendar did not provide F&O holidays for ${year}`);
+                const holidayGroups = response.data?.FO || response.data?.fo || response.data?.data?.FO;
+                if (!Array.isArray(holidayGroups)) {
+                    throw new Error('NSE trading calendar response did not contain the F&O holiday list');
+                }
+
+                const dates = holidayGroups.map((holiday: any) => {
+                    const value = String(holiday.tradingDate || holiday.date || '').trim();
+                    const match = /^(\d{1,2})-([A-Z]{3})-(\d{4})$/i.exec(value);
+                    if (!match) {
+                        throw new Error(`Unrecognized NSE holiday date: ${value || '(empty)'}`);
+                    }
+
+                    const months: Record<string, string> = {
+                        JAN: '01', FEB: '02', MAR: '03', APR: '04', MAY: '05', JUN: '06',
+                        JUL: '07', AUG: '08', SEP: '09', OCT: '10', NOV: '11', DEC: '12'
+                    };
+                    const month = months[match[2].toUpperCase()];
+                    if (!month) throw new Error(`Unrecognized NSE holiday month: ${value}`);
+                    return `${match[3]}-${month}-${match[1].padStart(2, '0')}`;
+                }).filter((date: string) => date.startsWith(`${year}-`));
+
+                if (dates.length === 0) {
+                    throw new Error(`NSE trading calendar did not provide F&O holidays for ${year}`);
+                }
+                this.holidayCache.set(year, { dates, fetchedAt: Date.now() });
+                return dates;
+            } catch (error) {
+                lastRequestError = error;
+                this.initialized = false;
+                if (attempt < 2) await this.delay(1000 * (attempt + 1));
+            }
         }
-        this.holidayCache.set(year, { dates, fetchedAt: Date.now() });
-        return dates;
+
+        const requestMessage = lastRequestError instanceof Error
+            ? lastRequestError.message
+            : String(lastRequestError);
+        const sessionMessage = this.lastSessionInitError
+            ? `; NSE session initialization also failed: ${this.lastSessionInitError}`
+            : '';
+        throw new Error(`Could not fetch the NSE F&O trading calendar for ${year}: ${requestMessage}${sessionMessage}`);
     }
 }
 
