@@ -19,7 +19,7 @@ const TickerItem = ({ label, data, icon: Icon, onChartClick, chartSymbol }: { la
 
     return (
         <div className={`flex items-center justify-between gap-2 transition-all duration-300 py-0.5 ${isFlashing ? 'flash-neutral' : ''}`}>
-            <div className="flex flex-col">
+            <div className="flex flex-col" style={{ width: '150px' }}>
                 <span className="text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
                     {Icon && <Icon className="w-2.5 h-2.5" />}
                     {label}
