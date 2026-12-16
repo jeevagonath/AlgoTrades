@@ -51,6 +51,16 @@ interface EngineState {
     lastError: string | null;
 }
 
+interface NiftyWeeklyPriceUpdate {
+    weeklyExpiry: string;
+    token: string;
+    ltp: number;
+    netPnl: number;
+    realizedPnl: number;
+    unrealizedPnl: number;
+    estimatedCharges: number;
+}
+
 interface StrategyLog {
     weekly_expiry: string | null;
     level: string;
@@ -114,15 +124,36 @@ export function NiftyWeeklyWorkspace() {
             setEngine(state);
             setConfig(state.config);
         };
+        const handlePrice = (update: NiftyWeeklyPriceUpdate) => {
+            setEngine(current => {
+                const run = current?.activeRun;
+                if (!current || !run || run.weeklyExpiry !== update.weeklyExpiry) return current;
+                return {
+                    ...current,
+                    activeRun: {
+                        ...run,
+                        netPnl: update.netPnl,
+                        realizedPnl: update.realizedPnl,
+                        unrealizedPnl: update.unrealizedPnl,
+                        estimatedCharges: update.estimatedCharges,
+                        positions: run.positions.map(position => position.token === update.token
+                            ? { ...position, ltp: update.ltp }
+                            : position)
+                    }
+                };
+            });
+        };
         const handleLog = (log: StrategyLog) => setLogs(current => [{
             ...log,
             created_at: log.created_at || log.createdAt || new Date().toISOString()
         }, ...current].slice(0, 100));
         socketService.on('nifty_weekly_state', handleState);
+        socketService.on('nifty_weekly_price', handlePrice);
         socketService.on('nifty_weekly_log', handleLog);
         return () => {
             window.clearInterval(timer);
             socketService.off('nifty_weekly_state', handleState);
+            socketService.off('nifty_weekly_price', handlePrice);
             socketService.off('nifty_weekly_log', handleLog);
         };
     }, [refresh]);

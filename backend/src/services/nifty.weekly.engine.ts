@@ -52,6 +52,7 @@ interface NiftyLeg {
     quantity: number;
     entryPrice: number;
     ltp: number;
+    lastPriceAt?: string;
     exitedQuantity: number;
     exitPrice: number;
     entryOrders: BrokerOrder[];
@@ -173,8 +174,11 @@ class NiftyWeeklyEngine {
     };
     private timer: NodeJS.Timeout | null = null;
     private isTicking = false;
+    private marketDataListenerRegistered = false;
     private lastLoggedError = '';
     private readonly loggedEvents = new Set<string>();
+    private readonly subscribedPositionTokens = new Set<string>();
+    private readonly stalePriceTokens = new Set<string>();
 
     async resume(): Promise<void> {
         try {
@@ -201,6 +205,8 @@ class NiftyWeeklyEngine {
                 this.state.status = this.state.enabled ? 'ARMED' : 'DISABLED';
             }
 
+            this.startMarketDataListener();
+            if (this.state.activeRun) this.subscribeRunTokens(this.state.activeRun);
             this.emitState();
             this.timer = setInterval(() => { void this.tick(); }, POLL_INTERVAL_MS);
             this.timer.unref();
@@ -537,6 +543,7 @@ class NiftyWeeklyEngine {
         this.state.status = run.mode === 'VIRTUAL' ? 'ACTIVE' : 'ENTERING';
         this.state.nextWeeklyExpiry = schedule.expiry;
         this.state.entryDate = schedule.entryDate;
+        this.subscribeRunTokens(run);
         if (!this.state.enabled && entrySource === 'SCHEDULED' && run.mode === 'LIVE') {
             await db.updateNiftyWeeklyRun(schedule.expiryDate, 'FAILED', run);
             this.state.activeRun = null;
@@ -624,6 +631,7 @@ class NiftyWeeklyEngine {
                 quantity: 0,
                 entryPrice: 0,
                 ltp: livePrice,
+                lastPriceAt: new Date().toISOString(),
                 exitedQuantity: 0,
                 exitPrice: 0,
                 entryOrders: [],
@@ -805,11 +813,16 @@ class NiftyWeeklyEngine {
             const filledQuantity = Math.min(position.requestedQuantity, fill?.quantity || 0);
             position.openedQuantity = filledQuantity;
             position.quantity = filledQuantity;
-            if (filledQuantity > 0 && fill?.averagePrice) position.entryPrice = fill.averagePrice;
+            if (filledQuantity > 0 && fill?.averagePrice) {
+                position.entryPrice = fill.averagePrice;
+                position.ltp = fill.averagePrice;
+                position.lastPriceAt = new Date().toISOString();
+            }
             if (filledQuantity < position.requestedQuantity || !isValidPrice(position.entryPrice)) {
                 allFilled = false;
             }
         }
+        this.subscribeRunTokens(run);
 
         if (allFilled && run.positions.every(position => position.openedQuantity > 0)) {
             await this.persistRun(run, 'ACTIVE');
@@ -902,8 +915,13 @@ class NiftyWeeklyEngine {
             }
             position.openedQuantity = Math.min(position.requestedQuantity, fill?.quantity || 0);
             position.quantity = position.openedQuantity;
-            if (position.openedQuantity > 0 && fill?.averagePrice) position.entryPrice = fill.averagePrice;
+            if (position.openedQuantity > 0 && fill?.averagePrice) {
+                position.entryPrice = fill.averagePrice;
+                position.ltp = fill.averagePrice;
+                position.lastPriceAt = new Date().toISOString();
+            }
         }
+        this.subscribeRunTokens(run);
         if (run.positions.some(position => position.openedQuantity > 0 && !isValidPrice(position.entryPrice))) {
             this.state.status = 'ENTERING';
             await this.persistRun(run, 'ENTERING');
@@ -942,28 +960,118 @@ class NiftyWeeklyEngine {
             return;
         }
         if (!(await this.isNseTradingSession(now))) return;
-        const quotes = await Promise.all(run.positions.map(position =>
-            shoonya.getQuotes('NFO', position.token) as Promise<any>
-        ));
-        if (quotes.some(quote => quote?.stat !== 'Ok' || !isValidPrice(Number(quote?.lp)))) {
-            throw new Error('Live prices for all open NIFTY weekly legs are required; P&L exit checks are paused until data recovers');
-        }
-        run.positions.forEach((position, index) => {
-            position.ltp = Number(quotes[index].lp);
-        });
-        const pnl = calculatePortfolioPnl(this.chargePositions(run));
-        run.netPnl = pnl.netPnl;
-        run.realizedPnl = pnl.realizedPnl;
-        run.unrealizedPnl = pnl.unrealizedPnl;
-        run.estimatedCharges = pnl.charges;
+        this.updateRunPnl(run);
         await this.persistRun(run, 'ACTIVE');
+        await this.logStalePrices(run, now);
 
-        if (pnl.netPnl >= this.state.config.PROFIT_TARGET) {
+        if (run.netPnl >= this.state.config.PROFIT_TARGET) {
             await this.beginExit(run, 'PROFIT_TARGET');
             await this.processExit(run);
-        } else if (pnl.netPnl <= -this.state.config.STOP_LOSS) {
+        } else if (run.netPnl <= -this.state.config.STOP_LOSS) {
             await this.beginExit(run, 'STOP_LOSS');
             await this.processExit(run);
+        }
+    }
+
+    private startMarketDataListener(): void {
+        if (this.marketDataListenerRegistered) return;
+        this.marketDataListenerRegistered = true;
+        void shoonya.startWebSocket(tick => {
+            void this.handleMarketTick(tick).catch(error => {
+                const message = error instanceof Error ? error.message : String(error);
+                this.state.lastError = message;
+                console.error('[NIFTY Weekly] WebSocket tick processing failed:', error);
+                void this.log(this.state.activeRun?.weeklyExpiry || null, 'error', `WebSocket tick processing failed: ${message}`);
+                this.emitState();
+            });
+        }).catch(error => {
+            const message = error instanceof Error ? error.message : String(error);
+            this.state.lastError = `Shoonya WebSocket failed: ${message}`;
+            console.error('[NIFTY Weekly] Shoonya WebSocket startup failed:', error);
+            void this.log(this.state.activeRun?.weeklyExpiry || null, 'error', this.state.lastError);
+            this.emitState();
+        });
+    }
+
+    private subscribeRunTokens(run: NiftyRun): void {
+        const newTokens = run.positions
+            .filter(position => position.quantity > 0)
+            .map(position => `NFO|${position.token}`)
+            .filter(token => !this.subscribedPositionTokens.has(token));
+        if (newTokens.length === 0) return;
+
+        this.startMarketDataListener();
+        newTokens.forEach(token => this.subscribedPositionTokens.add(token));
+        shoonya.subscribe(newTokens);
+        void this.log(run.weeklyExpiry, 'info', `Subscribed to Shoonya WebSocket prices for ${newTokens.length} open NIFTY legs`);
+    }
+
+    private async handleMarketTick(tick: any): Promise<void> {
+        const exchange = String(tick?.e || tick?.exch || '').toUpperCase();
+        if (exchange && exchange !== 'NFO') return;
+
+        const token = String(tick?.tk || '');
+        const ltp = Number(tick?.lp);
+        if (!token || !isValidPrice(ltp)) return;
+
+        const run = this.state.activeRun;
+        if (!run || this.state.status !== 'ACTIVE') return;
+        const position = run.positions.find(leg => leg.token === token && leg.quantity > 0);
+        if (!position) return;
+
+        position.ltp = ltp;
+        position.lastPriceAt = new Date().toISOString();
+        this.stalePriceTokens.delete(token);
+        this.updateRunPnl(run);
+        this.state.updatedAt = position.lastPriceAt;
+        socketService.emit('nifty_weekly_price', {
+            weeklyExpiry: run.weeklyExpiry,
+            token,
+            symbol: position.symbol,
+            ltp,
+            netPnl: run.netPnl,
+            realizedPnl: run.realizedPnl,
+            unrealizedPnl: run.unrealizedPnl,
+            estimatedCharges: run.estimatedCharges,
+            lastPriceAt: position.lastPriceAt
+        });
+
+        if (this.isTicking) return;
+        const reason = run.netPnl >= this.state.config.PROFIT_TARGET
+            ? 'PROFIT_TARGET'
+            : run.netPnl <= -this.state.config.STOP_LOSS
+                ? 'STOP_LOSS'
+                : null;
+        if (!reason || this.state.activeRun !== run || this.state.status !== 'ACTIVE') return;
+
+        this.isTicking = true;
+        try {
+            await this.beginExit(run, reason);
+            await this.processExit(run);
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            this.state.lastError = message;
+            await this.log(run.weeklyExpiry, 'error', message);
+        } finally {
+            this.state.updatedAt = new Date().toISOString();
+            this.emitState();
+            this.isTicking = false;
+        }
+    }
+
+    private async logStalePrices(run: NiftyRun, now: Date): Promise<void> {
+        for (const position of run.positions) {
+            if (position.quantity <= 0) continue;
+            const updatedAt = position.lastPriceAt ? Date.parse(position.lastPriceAt) : 0;
+            const stale = !Number.isFinite(updatedAt) || now.getTime() - updatedAt > 60_000;
+            if (stale && !this.stalePriceTokens.has(position.token)) {
+                this.stalePriceTokens.add(position.token);
+                await this.log(
+                    run.weeklyExpiry,
+                    'warning',
+                    `No recent Shoonya WebSocket price for ${position.symbol}; live P&L and risk checks await a fresh tick`
+                );
+            }
         }
     }
 
@@ -1272,7 +1380,7 @@ class NiftyWeeklyEngine {
         return orders.find(order => String(order.remarks || '') === tag);
     }
 
-    private async updateRunPnl(run: NiftyRun): Promise<void> {
+    private updateRunPnl(run: NiftyRun): void {
         const pnl = calculatePortfolioPnl(this.chargePositions(run));
         run.netPnl = pnl.netPnl;
         run.realizedPnl = pnl.realizedPnl;
