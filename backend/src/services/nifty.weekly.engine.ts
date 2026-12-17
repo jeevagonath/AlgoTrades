@@ -93,6 +93,7 @@ interface Contract {
     token?: string;
     tsym?: string;
     name?: string;
+    symname?: string;
     instname?: string;
     exd?: string;
     ls?: string | number;
@@ -144,8 +145,13 @@ function isValidPrice(value: unknown): value is number {
 }
 
 function getExpiryFromContract(contract: Contract): string {
-    if (!contract.exd) throw new Error(`Contract ${contract.tsym || '(unknown)'} has no expiry in the exchange master`);
-    return contract.exd.toUpperCase();
+    if (contract.exd) return contract.exd.toUpperCase();
+
+    const symbolMatch = /^NIFTY(\d{2}[A-Z]{3}\d{2})F$/i.exec(contract.tsym || '');
+    if (!symbolMatch) {
+        throw new Error(`Contract ${contract.tsym || '(unknown)'} has no expiry in the exchange master`);
+    }
+    return `${symbolMatch[1].slice(0, 2)}-${symbolMatch[1].slice(2, 5)}-20${symbolMatch[1].slice(5)}`;
 }
 
 function brokerExpiry(expiry: string): string {
@@ -645,12 +651,12 @@ class NiftyWeeklyEngine {
         if (!Array.isArray(contracts)) return [];
         return contracts.filter(contract =>
             contract.exch === 'NFO'
-            && contract.name?.toUpperCase() === 'NIFTY'
+            && (contract.name?.toUpperCase() === 'NIFTY' || contract.symname?.toUpperCase() === 'NIFTY')
             && contract.instname?.toUpperCase() === 'FUTIDX'
             && Boolean(contract.token)
             && Boolean(contract.tsym)
-            && Boolean(contract.exd)
             && Number(contract.ls) > 0
+            && Boolean(contract.exd || /^NIFTY\d{2}[A-Z]{3}\d{2}F$/i.test(contract.tsym || ''))
         );
     }
 
