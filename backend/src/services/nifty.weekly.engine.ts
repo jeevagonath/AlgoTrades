@@ -246,8 +246,8 @@ class NiftyWeeklyEngine {
             || (this.state.activeRun && ['ENTERING', 'ACTIVE', 'EXITING'].includes(this.state.status))) {
             throw new Error('Configuration cannot be changed while a NIFTY weekly portfolio is open or being reconciled');
         }
-        if (input.MODE && input.MODE !== this.state.config.MODE && this.state.enabled) {
-            throw new Error('Disable the engine before changing between virtual and live trading modes');
+        if (input.MODE === 'LIVE' && !shoonya.isLoggedIn()) {
+            throw new Error('Shoonya is not connected. Log in before switching to LIVE trading.');
         }
         const config = this.validateConfig({ ...this.state.config, ...input });
         await db.saveNiftyWeeklyConfig(this.state.enabled, config);
@@ -341,6 +341,52 @@ class NiftyWeeklyEngine {
             const message = error instanceof Error ? error.message : String(error);
             this.state.lastError = message;
             await this.log(null, 'error', `Manual virtual entry failed: ${message}`);
+            throw error;
+        } finally {
+            if (!this.state.activeRun && ['PREPARING', 'WAITING_FOR_ENTRY'].includes(this.state.status)) {
+                this.state.status = previousStatus;
+            }
+            this.state.updatedAt = new Date().toISOString();
+            this.emitState();
+            this.isTicking = false;
+        }
+    }
+
+    async manualLiveEntry(): Promise<EngineState> {
+        if (this.state.config.MODE !== 'LIVE') {
+            throw new Error('Manual entry is available only in LIVE mode');
+        }
+        if (this.isTicking) throw new Error('The engine is already processing; retry the live entry shortly');
+        if (this.state.activeRun) throw new Error('A NIFTY weekly portfolio is already active');
+        if (!shoonya.isLoggedIn()) {
+            throw new Error('Shoonya is not connected. Log in before starting a live entry.');
+        }
+
+        const previousStatus = this.state.status;
+        this.isTicking = true;
+        this.state.status = 'PREPARING';
+        try {
+            const schedule = await this.getSchedule();
+            if (!(await this.isNseTradingSession(new Date()))) {
+                throw new Error('Manual live entry requires an active NSE trading session and live market quotes.');
+            }
+            const priorRun = await db.getNiftyWeeklyRun(schedule.expiryDate);
+            if (priorRun) {
+                throw new Error(`A strategy run already exists for weekly expiry ${schedule.expiry}; duplicate entry prevented.`);
+            }
+
+            this.state.lastError = null;
+            await this.log(schedule.expiryDate, 'info', 'Manual LIVE entry requested; scheduled entry date and time are being bypassed');
+            await this.enter(schedule, 'MANUAL');
+            const startedRun = this.getState().activeRun;
+            if (!startedRun || startedRun.weeklyExpiry !== schedule.expiryDate) {
+                throw new Error(`LIVE entry was not started for weekly expiry ${schedule.expiry}.`);
+            }
+            return this.getState();
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            this.state.lastError = message;
+            await this.log(null, 'error', `Manual LIVE entry failed: ${message}`);
             throw error;
         } finally {
             if (!this.state.activeRun && ['PREPARING', 'WAITING_FOR_ENTRY'].includes(this.state.status)) {

@@ -134,6 +134,7 @@ export function NiftyWeeklyWorkspace() {
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [startingVirtualEntry, setStartingVirtualEntry] = useState(false);
+    const [startingLiveEntry, setStartingLiveEntry] = useState(false);
     const [error, setError] = useState('');
     const activeRun = engine?.activeRun || null;
     const activeMode = engine?.activeRun?.mode || engine?.config.MODE || 'VIRTUAL';
@@ -250,6 +251,46 @@ export function NiftyWeeklyWorkspace() {
         }
     };
 
+    const initiateLiveEntry = async () => {
+        if (!window.confirm(
+            'Initiate a LIVE trade now using the strategy entry logic? This will submit real NIFTY monthly futures and weekly PE buy orders to Shoonya.'
+        )) return;
+        setStartingLiveEntry(true);
+        try {
+            const response = await niftyWeeklyApi.manualLiveEntry();
+            setEngine(response.data);
+            setError('');
+        } catch (requestError) {
+            const message = axios.isAxiosError(requestError)
+                ? requestError.response?.data?.message || requestError.message
+                : requestError instanceof Error ? requestError.message : String(requestError);
+            setError(message);
+        } finally {
+            setStartingLiveEntry(false);
+        }
+    };
+
+    const switchMode = async (mode: 'VIRTUAL' | 'LIVE') => {
+        if (mode === config.MODE) return;
+        if (mode === 'LIVE' && !window.confirm(
+            'Switch to LIVE mode? New entries will submit real orders to Shoonya after margin and contract validation.'
+        )) return;
+        setSaving(true);
+        try {
+            const response = await niftyWeeklyApi.updateConfig({ MODE: mode });
+            setEngine(response.data);
+            setConfig(response.data.config);
+            setError('');
+        } catch (requestError) {
+            const message = axios.isAxiosError(requestError)
+                ? requestError.response?.data?.message || requestError.message
+                : requestError instanceof Error ? requestError.message : String(requestError);
+            setError(message);
+        } finally {
+            setSaving(false);
+        }
+    };
+
     const disable = async () => {
         try {
             const response = await niftyWeeklyApi.disable();
@@ -304,6 +345,16 @@ export function NiftyWeeklyWorkspace() {
                             className="inline-flex items-center gap-2 rounded-lg border border-sky-300 px-4 py-2 text-xs font-bold text-sky-800 hover:bg-sky-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-sky-800 dark:text-sky-200 dark:hover:bg-sky-900/20"
                         >
                             <Play className="h-4 w-4" /> {startingVirtualEntry ? 'Starting…' : 'Initiate virtual trade now'}
+                        </button>
+                    )}
+                    {engine?.config.MODE === 'LIVE' && !activeRun && (
+                        <button
+                            type="button"
+                            onClick={() => void initiateLiveEntry()}
+                            disabled={loading || startingLiveEntry || engine.status === 'SETUP_REQUIRED'}
+                            className="inline-flex items-center gap-2 rounded-lg border border-rose-300 px-4 py-2 text-xs font-bold text-rose-800 hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-rose-800 dark:text-rose-200 dark:hover:bg-rose-900/20"
+                        >
+                            <Play className="h-4 w-4" /> {startingLiveEntry ? 'Submitting…' : 'Initiate live trade now'}
                         </button>
                     )}
                     {!engine?.enabled ? (
@@ -456,7 +507,7 @@ export function NiftyWeeklyWorkspace() {
                         <div>
                             <h2 className="font-bold text-foreground">Strategy configuration</h2>
                             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                                Disable the engine before changing mode; active portfolios cannot switch modes.
+                                Active portfolios cannot switch modes. LIVE switching requires Shoonya login.
                             </p>
                         </div>
                         <button
@@ -471,18 +522,25 @@ export function NiftyWeeklyWorkspace() {
                     <div className="grid grid-cols-2 gap-3">
                         <label className="col-span-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
                             Execution mode
-                            <select
-                                value={config.MODE}
-                                onChange={event => {
-                                    const mode = event.target.value === 'LIVE' ? 'LIVE' : 'VIRTUAL';
-                                    setConfig(current => ({ ...current, MODE: mode }));
-                                }}
-                                disabled={configLocked || Boolean(engine?.enabled)}
-                                className="mt-1 block w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-                            >
-                                <option value="VIRTUAL">Virtual paper trading</option>
-                                <option value="LIVE">Live broker orders</option>
-                            </select>
+                            <div className="mt-1 grid grid-cols-2 gap-2">
+                                {(['VIRTUAL', 'LIVE'] as const).map(mode => (
+                                    <button
+                                        key={mode}
+                                        type="button"
+                                        onClick={() => void switchMode(mode)}
+                                        disabled={configLocked || saving}
+                                        className={`rounded-lg border px-3 py-2.5 text-sm font-black transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                                            config.MODE === mode
+                                                ? mode === 'LIVE'
+                                                    ? 'border-rose-500 bg-rose-50 text-rose-700 dark:bg-rose-950/30 dark:text-rose-300'
+                                                    : 'border-sky-500 bg-sky-50 text-sky-700 dark:bg-sky-950/30 dark:text-sky-300'
+                                                : 'border-border bg-background text-slate-500 hover:border-slate-400'
+                                        }`}
+                                    >
+                                        {mode === 'VIRTUAL' ? 'Virtual' : 'Real (Shoonya)'}
+                                    </button>
+                                ))}
+                            </div>
                         </label>
                         <ConfigNumber label="Monthly futures lots" value={config.MONTHLY_FUTURES_LOTS} onChange={value => setNumeric('MONTHLY_FUTURES_LOTS', value)} disabled={configLocked} />
                         <ConfigNumber label="ATM PE lots" value={config.ATM_PE_LOTS} onChange={value => setNumeric('ATM_PE_LOTS', value)} disabled={configLocked} />
