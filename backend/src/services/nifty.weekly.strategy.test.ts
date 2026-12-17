@@ -7,7 +7,8 @@ import {
     orderNiftyEntryLegs,
     parseNseDate,
     selectMonthlyFuture,
-    selectNearestStrike
+    selectNearestStrike,
+    updateNiftyExitConfirmation
 } from './nifty.weekly.strategy';
 
 test('calculates four trading sessions before a Tuesday weekly expiry', () => {
@@ -80,4 +81,23 @@ test('uses unrealized P&L alone for profit target and stop loss', () => {
     assert.equal(getNiftyExitReason(5000, 5000, 2500), 'PROFIT_TARGET');
     assert.equal(getNiftyExitReason(-2500, 5000, 2500), 'STOP_LOSS');
     assert.equal(getNiftyExitReason(4999, 5000, 2500), null);
+});
+
+test('requires a target or stop threshold to remain crossed for ten seconds', () => {
+    const first = updateNiftyExitConfirmation(5000, 5000, 2500, 1000, 10000, null);
+    assert.equal(first.confirmedReason, null);
+    assert.deepEqual(first.pending, { reason: 'PROFIT_TARGET', startedAt: 1000 });
+
+    const spikeReverted = updateNiftyExitConfirmation(4999, 5000, 2500, 5000, 10000, first.pending);
+    assert.equal(spikeReverted.pending, null);
+
+    const sustained = updateNiftyExitConfirmation(5000, 5000, 2500, 11000, 10000, first.pending);
+    assert.equal(sustained.confirmedReason, 'PROFIT_TARGET');
+});
+
+test('restarts the ten-second confirmation when the exit reason changes', () => {
+    const pending = { reason: 'PROFIT_TARGET' as const, startedAt: 1000 };
+    const result = updateNiftyExitConfirmation(-2500, 5000, 2500, 9000, 10000, pending);
+    assert.deepEqual(result.pending, { reason: 'STOP_LOSS', startedAt: 9000 });
+    assert.equal(result.confirmedReason, null);
 });

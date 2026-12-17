@@ -52,6 +52,29 @@ export function getNiftyExitReason(
     return null;
 }
 
+export interface NiftyExitConfirmation {
+    reason: 'PROFIT_TARGET' | 'STOP_LOSS';
+    startedAt: number;
+}
+
+export function updateNiftyExitConfirmation(
+    unrealizedPnl: number,
+    profitTarget: number,
+    stopLoss: number,
+    now: number,
+    holdDurationMs: number,
+    pending: NiftyExitConfirmation | null
+): { pending: NiftyExitConfirmation | null; confirmedReason: NiftyExitConfirmation['reason'] | null } {
+    const reason = getNiftyExitReason(unrealizedPnl, profitTarget, stopLoss);
+    if (!reason) return { pending: null, confirmedReason: null };
+
+    const currentPending = pending?.reason === reason ? pending : { reason, startedAt: now };
+    const confirmedReason = now - currentPending.startedAt >= holdDurationMs
+        ? currentPending.reason
+        : null;
+    return { pending: currentPending, confirmedReason };
+}
+
 export function calculateEntryDate(
     expiry: string,
     tradingHolidayDates: readonly string[],

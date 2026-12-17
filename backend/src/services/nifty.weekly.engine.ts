@@ -7,13 +7,14 @@ import { calculatePortfolioPnl } from './nifty.weekly.charges';
 import {
     calculateEntryDate,
     formatNseDate,
-    getNiftyExitReason,
     isWithinNiftyEntryWindow,
     orderNiftyEntryLegs,
     parseNseDate,
     selectMonthlyFuture,
     selectNearestStrike,
-    toDateKey
+    toDateKey,
+    updateNiftyExitConfirmation,
+    type NiftyExitConfirmation
 } from './nifty.weekly.strategy';
 
 type ExecutionMode = 'VIRTUAL' | 'LIVE';
@@ -118,6 +119,7 @@ const DEFAULT_CONFIG: NiftyWeeklyConfig = {
 };
 
 const POLL_INTERVAL_MS = 15_000;
+const EXIT_CONFIRMATION_MS = 10_000;
 const FILL_POLL_ATTEMPTS = 5;
 
 function istDateKey(date: Date): string {
@@ -187,6 +189,8 @@ class NiftyWeeklyEngine {
     private readonly loggedEvents = new Set<string>();
     private readonly subscribedPositionTokens = new Set<string>();
     private readonly stalePriceTokens = new Set<string>();
+    private pendingExitConfirmation: NiftyExitConfirmation | null = null;
+    private exitConfirmationTimer: NodeJS.Timeout | null = null;
 
     async resume(): Promise<void> {
         try {
@@ -325,10 +329,6 @@ class NiftyWeeklyEngine {
         }
         const config = this.validateConfig({ ...this.state.config, ...input });
         await db.saveNiftyWeeklyConfig(this.state.enabled, config);
-        if (config.MODE !== this.state.config.MODE) {
-            this.state.availableMargin = 0;
-            this.state.requiredMargin = 0;
-        }
         this.state.config = config;
         await this.log(null, 'info', `Configuration saved: ${JSON.stringify(config)}`);
         this.emitState();
@@ -610,12 +610,7 @@ class NiftyWeeklyEngine {
         if (!shoonya.isLoggedIn()) throw new Error('Shoonya disconnected; no entry orders were sent');
 
         const selected = await this.selectInstruments(schedule.expiry);
-        if (this.state.config.MODE === 'LIVE') {
-            await this.checkAvailableMargin(selected.positions);
-        } else {
-            this.state.availableMargin = 0;
-            this.state.requiredMargin = 0;
-        }
+        await this.checkAvailableMargin(selected.positions);
         if (!this.state.enabled && entrySource === 'SCHEDULED') {
             this.state.status = 'DISABLED';
             await this.log(schedule.expiryDate, 'warning', 'Entry cancelled before order submission because the engine was disabled');
@@ -813,6 +808,8 @@ class NiftyWeeklyEngine {
     }
 
     private async checkAvailableMargin(positions: NiftyLeg[]): Promise<void> {
+        this.state.requiredMargin = 0;
+        this.state.availableMargin = 0;
         const orders = positions.map(position => ({
             exch: 'NFO',
             tsym: position.symbol,
@@ -822,24 +819,44 @@ class NiftyWeeklyEngine {
             trantype: 'B',
             prctyp: 'LMT'
         }));
-        const [marginResponse, limitsResponse]: any[] = await Promise.all([
-            shoonya.getBasketMargin({ ...orders[0], basketlists: orders.slice(1) }),
-            shoonya.getLimits()
-        ]);
-        if (marginResponse?.stat !== 'Ok' || limitsResponse?.stat !== 'Ok') {
-            throw new Error(`Margin validation failed: ${marginResponse?.emsg || limitsResponse?.emsg || 'broker did not confirm available margin'}`);
-        }
-        const required = Number(marginResponse.basket_margin || marginResponse.margin_used);
-        const available = Number(limitsResponse.cash || 0)
-            + Number(limitsResponse.payin || 0)
-            + Number(limitsResponse.collateral || limitsResponse.collat || 0);
-        if (!Number.isFinite(required) || required <= 0 || !Number.isFinite(available)) {
-            throw new Error('Broker returned invalid margin values; no entry orders were sent');
-        }
-        this.state.requiredMargin = required;
-        this.state.availableMargin = available;
-        if (available < required) {
-            throw new Error(`Insufficient margin: required ₹${required.toFixed(2)}, available ₹${available.toFixed(2)}`);
+        try {
+            const [marginResponse, limitsResponse]: any[] = await Promise.all([
+                shoonya.getBasketMargin({ ...orders[0], basketlists: orders.slice(1) }),
+                shoonya.getLimits()
+            ]);
+            if (marginResponse?.stat !== 'Ok' || limitsResponse?.stat !== 'Ok') {
+                if (this.state.config.MODE === 'VIRTUAL') {
+                    await this.log(null, 'warning', 'Virtual margin check failed; paper entry will continue without blocking');
+                    return;
+                }
+                throw new Error(`Margin validation failed: ${marginResponse?.emsg || limitsResponse?.emsg || 'broker did not confirm available margin'}`);
+            }
+            const required = Number(marginResponse.basket_margin || marginResponse.margin_used);
+            const available = Number(limitsResponse.cash || 0)
+                + Number(limitsResponse.payin || 0)
+                + Number(limitsResponse.collateral || limitsResponse.collat || 0);
+            if (!Number.isFinite(required) || required <= 0 || !Number.isFinite(available)) {
+                if (this.state.config.MODE === 'VIRTUAL') {
+                    await this.log(null, 'warning', 'Broker returned incomplete margin values; virtual entry will continue');
+                    return;
+                }
+                throw new Error('Broker returned invalid margin values; no entry orders were sent');
+            }
+            this.state.requiredMargin = required;
+            this.state.availableMargin = available;
+            await this.log(null, 'info', `Margin: required ₹${required.toFixed(2)} | available ₹${available.toFixed(2)} (${this.state.config.MODE})`);
+            if (available < required && this.state.config.MODE === 'LIVE') {
+                throw new Error(`Insufficient margin: required ₹${required.toFixed(2)}, available ₹${available.toFixed(2)}`);
+            }
+            if (available < required) {
+                await this.log(null, 'warning', `Virtual margin shortfall ignored: required ₹${required.toFixed(2)}, available ₹${available.toFixed(2)}`);
+            }
+        } catch (error) {
+            if (this.state.config.MODE === 'VIRTUAL') {
+                await this.log(null, 'warning', `Virtual margin check unavailable: ${error instanceof Error ? error.message : String(error)}`);
+                return;
+            }
+            throw error;
         }
     }
 
@@ -1090,16 +1107,82 @@ class NiftyWeeklyEngine {
         this.updateRunPnl(run);
         await this.persistRun(run, 'ACTIVE');
         await this.logStalePrices(run, now);
+        this.observeExitThreshold(run);
+    }
 
-        const exitReason = getNiftyExitReason(
+    private observeExitThreshold(run: NiftyRun): void {
+        const previous = this.pendingExitConfirmation;
+        const result = updateNiftyExitConfirmation(
             run.unrealizedPnl,
             this.state.config.PROFIT_TARGET,
-            this.state.config.STOP_LOSS
+            this.state.config.STOP_LOSS,
+            Date.now(),
+            EXIT_CONFIRMATION_MS,
+            previous
         );
-        if (exitReason) {
-            await this.beginExit(run, exitReason);
-            await this.processExit(run);
+        this.pendingExitConfirmation = result.pending;
+
+        if (!result.pending) {
+            this.clearExitConfirmationTimer();
+            return;
         }
+
+        if (previous?.reason === result.pending.reason && previous.startedAt === result.pending.startedAt) return;
+
+        this.clearExitConfirmationTimer();
+        void this.log(
+            run.weeklyExpiry,
+            'warning',
+            `${result.pending.reason} threshold reached; confirming it remains triggered for 10 seconds before exit`
+        );
+        this.exitConfirmationTimer = setTimeout(() => {
+            void this.confirmExitThreshold(run);
+        }, EXIT_CONFIRMATION_MS);
+    }
+
+    private async confirmExitThreshold(run: NiftyRun): Promise<void> {
+        this.exitConfirmationTimer = null;
+        if (this.state.activeRun !== run || this.state.status !== 'ACTIVE' || !this.pendingExitConfirmation) {
+            this.pendingExitConfirmation = null;
+            return;
+        }
+
+        const result = updateNiftyExitConfirmation(
+            run.unrealizedPnl,
+            this.state.config.PROFIT_TARGET,
+            this.state.config.STOP_LOSS,
+            Date.now(),
+            EXIT_CONFIRMATION_MS,
+            this.pendingExitConfirmation
+        );
+        this.pendingExitConfirmation = result.pending;
+        if (!result.pending) return;
+        if (!result.confirmedReason || this.isTicking) {
+            this.exitConfirmationTimer = setTimeout(() => {
+                void this.confirmExitThreshold(run);
+            }, result.confirmedReason ? 250 : Math.max(1, EXIT_CONFIRMATION_MS - (Date.now() - result.pending!.startedAt)));
+            return;
+        }
+
+        this.clearExitConfirmationTimer();
+        this.isTicking = true;
+        try {
+            await this.beginExit(run, result.confirmedReason);
+            await this.processExit(run);
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            this.state.lastError = message;
+            await this.log(run.weeklyExpiry, 'error', message);
+        } finally {
+            this.state.updatedAt = new Date().toISOString();
+            this.emitState();
+            this.isTicking = false;
+        }
+    }
+
+    private clearExitConfirmationTimer(): void {
+        if (this.exitConfirmationTimer) clearTimeout(this.exitConfirmationTimer);
+        this.exitConfirmationTimer = null;
     }
 
     private startMarketDataListener(): void {
@@ -1152,6 +1235,7 @@ class NiftyWeeklyEngine {
         position.lastPriceAt = new Date().toISOString();
         this.stalePriceTokens.delete(token);
         this.updateRunPnl(run);
+        this.observeExitThreshold(run);
         this.state.updatedAt = position.lastPriceAt;
         socketService.emit('nifty_weekly_price', {
             weeklyExpiry: run.weeklyExpiry,
@@ -1165,27 +1249,6 @@ class NiftyWeeklyEngine {
             lastPriceAt: position.lastPriceAt
         });
 
-        if (this.isTicking) return;
-        const reason = getNiftyExitReason(
-            run.unrealizedPnl,
-            this.state.config.PROFIT_TARGET,
-            this.state.config.STOP_LOSS
-        );
-        if (!reason || this.state.activeRun !== run || this.state.status !== 'ACTIVE') return;
-
-        this.isTicking = true;
-        try {
-            await this.beginExit(run, reason);
-            await this.processExit(run);
-        } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
-            this.state.lastError = message;
-            await this.log(run.weeklyExpiry, 'error', message);
-        } finally {
-            this.state.updatedAt = new Date().toISOString();
-            this.emitState();
-            this.isTicking = false;
-        }
     }
 
     private async logStalePrices(run: NiftyRun, now: Date): Promise<void> {
@@ -1218,6 +1281,8 @@ class NiftyWeeklyEngine {
     }
 
     private async beginExit(run: NiftyRun, reason: string): Promise<void> {
+        this.clearExitConfirmationTimer();
+        this.pendingExitConfirmation = null;
         run.reason = reason;
         this.state.status = 'EXITING';
         await this.persistRun(run, 'EXITING');

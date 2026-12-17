@@ -616,8 +616,8 @@ export function NiftyWeeklyWorkspace() {
                     </div>
                     {engine && (
                         <div className="mt-4 grid grid-cols-2 gap-3">
-                        <SmallMetric label="Available margin" value={activeMode === 'VIRTUAL' ? 'Not used in paper mode' : formatMoney(engine.availableMargin)} />
-                        <SmallMetric label="Required margin" value={activeMode === 'VIRTUAL' ? 'Not used in paper mode' : formatMoney(engine.requiredMargin)} />
+                        <SmallMetric label="Available margin" value={formatMoney(engine.availableMargin)} />
+                        <SmallMetric label="Required margin" value={formatMoney(engine.requiredMargin)} />
                         </div>
                     )}
                 </div>
