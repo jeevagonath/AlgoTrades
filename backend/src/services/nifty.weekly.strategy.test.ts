@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     calculateEntryDate,
+    getNiftyExitReason,
+    isWithinNiftyEntryWindow,
     orderNiftyEntryLegs,
     parseNseDate,
     selectMonthlyFuture,
@@ -64,4 +66,18 @@ test('uses the Indian exchange date when selecting the current month contract', 
         selectMonthlyFuture(contracts, new Date('2026-12-31T20:00:00Z')).symbol,
         'NIFTY27JANFUT'
     );
+});
+
+test('allows NIFTY entry on the first poll from 09:25 through 09:30 IST', () => {
+    assert.equal(isWithinNiftyEntryWindow(9 * 60 + 24), false);
+    assert.equal(isWithinNiftyEntryWindow(9 * 60 + 25), true);
+    assert.equal(isWithinNiftyEntryWindow(9 * 60 + 29), true);
+    assert.equal(isWithinNiftyEntryWindow(9 * 60 + 30), true);
+    assert.equal(isWithinNiftyEntryWindow(9 * 60 + 31), false);
+});
+
+test('uses unrealized P&L alone for profit target and stop loss', () => {
+    assert.equal(getNiftyExitReason(5000, 5000, 2500), 'PROFIT_TARGET');
+    assert.equal(getNiftyExitReason(-2500, 5000, 2500), 'STOP_LOSS');
+    assert.equal(getNiftyExitReason(4999, 5000, 2500), null);
 });

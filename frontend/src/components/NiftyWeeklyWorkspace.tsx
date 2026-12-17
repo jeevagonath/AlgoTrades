@@ -28,6 +28,8 @@ interface NiftyLeg {
     ltp: number;
     quantity: number;
     openedQuantity: number;
+    exitedQuantity: number;
+    exitPrice: number;
 }
 
 interface EngineState {
@@ -39,6 +41,8 @@ interface EngineState {
     activeRun: {
         mode: 'VIRTUAL' | 'LIVE';
         weeklyExpiry: string;
+        entryDate: string;
+        createdAt: string;
         positions: NiftyLeg[];
         netPnl: number;
         realizedPnl: number;
@@ -80,13 +84,48 @@ const INITIAL_CONFIG: NiftyWeeklyConfig = {
     STOP_LOSS: 2500,
     EXPIRY_TYPE: 'WEEKLY',
     FUTURES_EXPIRY_TYPE: 'CURRENT_MONTH',
-    ENTRY_TIME: '09:30'
+    ENTRY_TIME: '09:25'
 };
 
 const formatMoney = (value: number) => `₹${value.toLocaleString('en-IN', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2
 })}`;
+
+const formatEntryDate = (value: string): string => {
+    if (!value) return '—';
+    const date = new Date(`${value}T00:00:00Z`);
+    if (Number.isNaN(date.getTime())) return value;
+    return date.toLocaleDateString('en-IN', {
+        timeZone: 'UTC',
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric'
+    });
+};
+
+const formatEntryTime = (value: string): string => {
+    if (!value) return '—';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '—';
+    return date.toLocaleTimeString('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false
+    });
+};
+
+const calculateLegPnl = (position: NiftyLeg): number => {
+    const openedQuantity = Math.max(0, Number(position.openedQuantity) || 0);
+    const exitedQuantity = Math.min(openedQuantity, Math.max(0, Number(position.exitedQuantity) || 0));
+    const openQuantity = Math.max(0, openedQuantity - exitedQuantity);
+    const entryPrice = Number(position.entryPrice) || 0;
+    const exitPrice = Number(position.exitPrice) || entryPrice;
+    const realizedPnl = (exitPrice - entryPrice) * exitedQuantity;
+    const unrealizedPnl = (Number(position.ltp) - entryPrice) * openQuantity;
+    return realizedPnl + unrealizedPnl;
+};
 
 export function NiftyWeeklyWorkspace() {
     const [engine, setEngine] = useState<EngineState | null>(null);
@@ -322,7 +361,7 @@ export function NiftyWeeklyWorkspace() {
                 <MetricCard label="Next weekly expiry" value={engine?.nextWeeklyExpiry || 'Waiting for NSE calendar'} />
                 <MetricCard label="Calculated entry date" value={engine?.entryDate || '—'} />
                 <MetricCard
-                    label="Portfolio net P&L"
+                    label="Portfolio net P&L (gross)"
                     value={activeRun ? formatMoney(pnl) : 'No open portfolio'}
                     className={pnl >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}
                 />
@@ -349,26 +388,37 @@ export function NiftyWeeklyWorkspace() {
                                     <SmallMetric label="Exit trigger" value={activeRun.reason || 'Target / stop'} />
                                 </div>
                                 <div className="overflow-x-auto">
-                                    <table className="w-full min-w-[620px] text-left text-xs">
+                                    <table className="w-full min-w-[760px] text-left text-xs">
                                         <thead className="bg-background text-[10px] uppercase tracking-wider text-slate-500">
                                             <tr>
                                                 <th className="px-4 py-3">Instrument</th>
                                                 <th className="px-4 py-3">Expiry</th>
+                                                <th className="px-4 py-3">Entry date</th>
+                                                <th className="px-4 py-3">Entry time (IST)</th>
                                                 <th className="px-4 py-3">Entry</th>
                                                 <th className="px-4 py-3">LTP</th>
                                                 <th className="px-4 py-3">Open quantity</th>
+                                                <th className="px-4 py-3 text-right">P&amp;L</th>
                                             </tr>
                                         </thead>
                                         <tbody>
-                                            {activeRun.positions.map(position => (
-                                                <tr key={position.token} className="border-t border-border">
-                                                    <td className="px-4 py-3 font-semibold text-foreground">{position.symbol}</td>
-                                                    <td className="px-4 py-3 text-slate-500">{position.expiry}</td>
-                                                    <td className="px-4 py-3">{formatMoney(position.entryPrice)}</td>
-                                                    <td className="px-4 py-3">{formatMoney(position.ltp)}</td>
-                                                    <td className="px-4 py-3">{position.quantity.toLocaleString('en-IN')}</td>
-                                                </tr>
-                                            ))}
+                                            {activeRun.positions.map(position => {
+                                                const legPnl = calculateLegPnl(position);
+                                                return (
+                                                    <tr key={position.token} className="border-t border-border">
+                                                        <td className="px-4 py-3 font-semibold text-foreground">{position.symbol}</td>
+                                                        <td className="px-4 py-3 text-slate-500">{position.expiry}</td>
+                                                        <td className="px-4 py-3">{formatEntryDate(activeRun.entryDate)}</td>
+                                                        <td className="px-4 py-3">{formatEntryTime(activeRun.createdAt)}</td>
+                                                        <td className="px-4 py-3">{formatMoney(position.entryPrice)}</td>
+                                                        <td className="px-4 py-3">{formatMoney(position.ltp)}</td>
+                                                        <td className="px-4 py-3">{position.quantity.toLocaleString('en-IN')}</td>
+                                                        <td className={`px-4 py-3 text-right font-bold ${legPnl >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                                                            {formatMoney(legPnl)}
+                                                        </td>
+                                                    </tr>
+                                                );
+                                            })}
                                         </tbody>
                                     </table>
                                 </div>
@@ -439,7 +489,7 @@ export function NiftyWeeklyWorkspace() {
                         <ConfigNumber label="Additional PE lots" value={config.ADDITIONAL_PE_LOTS} onChange={value => setNumeric('ADDITIONAL_PE_LOTS', value)} disabled={configLocked} />
                         <ConfigNumber label="Additional strike distance" value={config.ADDITIONAL_PE_DISTANCE} onChange={value => setNumeric('ADDITIONAL_PE_DISTANCE', value)} disabled={configLocked} />
                         <ConfigNumber label="Trading days before expiry" value={config.ENTRY_DAYS_BEFORE_EXPIRY} onChange={value => setNumeric('ENTRY_DAYS_BEFORE_EXPIRY', value)} disabled={configLocked} />
-                        <ConfigNumber label="Entry time (IST)" value={config.ENTRY_TIME} onChange={value => setConfig(current => ({ ...current, ENTRY_TIME: value }))} disabled={configLocked} type="time" />
+                        <ConfigNumber label="Entry window: 09:25-09:30 IST" value={config.ENTRY_TIME} onChange={value => setConfig(current => ({ ...current, ENTRY_TIME: value }))} disabled={configLocked} type="time" />
                         <ConfigNumber label="Profit target (₹)" value={config.PROFIT_TARGET} onChange={value => setNumeric('PROFIT_TARGET', value)} disabled={configLocked} />
                         <ConfigNumber label="Maximum loss (₹)" value={config.STOP_LOSS} onChange={value => setNumeric('STOP_LOSS', value)} disabled={configLocked} />
                         <div className="col-span-2 grid grid-cols-2 gap-3">

@@ -7,6 +7,8 @@ import { calculatePortfolioPnl } from './nifty.weekly.charges';
 import {
     calculateEntryDate,
     formatNseDate,
+    getNiftyExitReason,
+    isWithinNiftyEntryWindow,
     orderNiftyEntryLegs,
     parseNseDate,
     selectMonthlyFuture,
@@ -112,7 +114,7 @@ const DEFAULT_CONFIG: NiftyWeeklyConfig = {
     STOP_LOSS: 2500,
     EXPIRY_TYPE: 'WEEKLY',
     FUTURES_EXPIRY_TYPE: 'CURRENT_MONTH',
-    ENTRY_TIME: '09:30'
+    ENTRY_TIME: '09:25'
 };
 
 const POLL_INTERVAL_MS = 15_000;
@@ -370,13 +372,13 @@ class NiftyWeeklyEngine {
         }
         const [entryHour, entryMinute] = config.ENTRY_TIME.split(':').map(Number);
         const entryMinutes = entryHour * 60 + entryMinute;
-        if (entryMinutes < 9 * 60 + 15 || entryMinutes >= 15 * 60) {
-            throw new Error('ENTRY_TIME must fall within NSE market hours before 15:00 IST');
+        if (entryMinutes < 9 * 60 + 25 || entryMinutes > 9 * 60 + 30) {
+            throw new Error('ENTRY_TIME must fall within the 09:25-09:30 IST entry window');
         }
         if (config.EXPIRY_TYPE !== 'WEEKLY' || config.FUTURES_EXPIRY_TYPE !== 'CURRENT_MONTH') {
             throw new Error('Only WEEKLY options and CURRENT_MONTH futures are supported');
         }
-        return { ...config };
+        return { ...config, ENTRY_TIME: '09:25' };
     }
 
     private async tick(): Promise<void> {
@@ -423,9 +425,8 @@ class NiftyWeeklyEngine {
 
         const now = new Date();
         const today = istDateKey(now);
-        const [entryHour, entryMinute] = this.state.config.ENTRY_TIME.split(':').map(Number);
-        const entryTimeReached = istMinutes(now) >= entryHour * 60 + entryMinute;
-        if (today !== schedule.entryDate || today >= schedule.expiryDate || !entryTimeReached || istMinutes(now) >= 15 * 60) return;
+        const entryTimeReached = isWithinNiftyEntryWindow(istMinutes(now));
+        if (today !== schedule.entryDate || today >= schedule.expiryDate || !entryTimeReached) return;
 
         const priorRun = await db.getNiftyWeeklyRun(schedule.expiryDate);
         if (priorRun) {
@@ -970,11 +971,13 @@ class NiftyWeeklyEngine {
         await this.persistRun(run, 'ACTIVE');
         await this.logStalePrices(run, now);
 
-        if (run.netPnl >= this.state.config.PROFIT_TARGET) {
-            await this.beginExit(run, 'PROFIT_TARGET');
-            await this.processExit(run);
-        } else if (run.netPnl <= -this.state.config.STOP_LOSS) {
-            await this.beginExit(run, 'STOP_LOSS');
+        const exitReason = getNiftyExitReason(
+            run.unrealizedPnl,
+            this.state.config.PROFIT_TARGET,
+            this.state.config.STOP_LOSS
+        );
+        if (exitReason) {
+            await this.beginExit(run, exitReason);
             await this.processExit(run);
         }
     }
@@ -1043,11 +1046,11 @@ class NiftyWeeklyEngine {
         });
 
         if (this.isTicking) return;
-        const reason = run.netPnl >= this.state.config.PROFIT_TARGET
-            ? 'PROFIT_TARGET'
-            : run.netPnl <= -this.state.config.STOP_LOSS
-                ? 'STOP_LOSS'
-                : null;
+        const reason = getNiftyExitReason(
+            run.unrealizedPnl,
+            this.state.config.PROFIT_TARGET,
+            this.state.config.STOP_LOSS
+        );
         if (!reason || this.state.activeRun !== run || this.state.status !== 'ACTIVE') return;
 
         this.isTicking = true;
@@ -1258,7 +1261,7 @@ class NiftyWeeklyEngine {
             await this.persistRun(run, 'COMPLETE');
             this.state.activeRun = null;
             this.state.status = this.state.enabled ? 'ARMED' : 'DISABLED';
-            await this.log(run.weeklyExpiry, 'info', `Portfolio fully closed; final net P&L ₹${run.netPnl.toFixed(2)} including estimated charges ₹${run.estimatedCharges.toFixed(2)}`);
+            await this.log(run.weeklyExpiry, 'info', `Portfolio fully closed; final gross net P&L ₹${run.netPnl.toFixed(2)}; estimated charges ₹${run.estimatedCharges.toFixed(2)}`);
         } else if (run.positions.every(position => position.quantity === 0)) {
             this.state.status = 'EXITING';
             await this.persistRun(run, 'EXITING');
@@ -1316,7 +1319,7 @@ class NiftyWeeklyEngine {
         await this.log(
             run.weeklyExpiry,
             'info',
-            `[VIRTUAL] Paper portfolio closed (${run.reason}); final net P&L ₹${run.netPnl.toFixed(2)} including estimated charges ₹${run.estimatedCharges.toFixed(2)}`
+            `[VIRTUAL] Paper portfolio closed (${run.reason}); final gross net P&L ₹${run.netPnl.toFixed(2)}; estimated charges ₹${run.estimatedCharges.toFixed(2)}`
         );
     }
 

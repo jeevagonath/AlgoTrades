@@ -36,6 +36,22 @@ export function toDateKey(date: Date): string {
     return date.toISOString().slice(0, 10);
 }
 
+export function isWithinNiftyEntryWindow(nowMinutes: number): boolean {
+    const windowStart = 9 * 60 + 25;
+    const windowEnd = 9 * 60 + 30;
+    return nowMinutes >= windowStart && nowMinutes <= windowEnd;
+}
+
+export function getNiftyExitReason(
+    unrealizedPnl: number,
+    profitTarget: number,
+    stopLoss: number
+): 'PROFIT_TARGET' | 'STOP_LOSS' | null {
+    if (unrealizedPnl >= profitTarget) return 'PROFIT_TARGET';
+    if (unrealizedPnl <= -stopLoss) return 'STOP_LOSS';
+    return null;
+}
+
 export function calculateEntryDate(
     expiry: string,
     tradingHolidayDates: readonly string[],

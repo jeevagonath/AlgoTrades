@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { calculatePortfolioPnl } from './nifty.weekly.charges';
 
-test('combines realized and unrealized P&L and subtracts estimated fees', () => {
+test('keeps portfolio net P&L gross and reports estimated fees separately', () => {
     const result = calculatePortfolioPnl([
         {
             type: 'FUT',
@@ -29,7 +29,7 @@ test('combines realized and unrealized P&L and subtracts estimated fees', () => 
     assert.equal(result.realizedPnl, 10);
     assert.equal(result.unrealizedPnl, 10);
     assert.ok(result.charges > 0);
-    assert.equal(result.netPnl, 20 - result.charges);
+    assert.equal(result.netPnl, 20);
 });
 
 test('closed positions do not incur projected exit-side charges', () => {
@@ -47,5 +47,5 @@ test('closed positions do not incur projected exit-side charges', () => {
     assert.equal(result.realizedPnl, 10);
     assert.equal(result.unrealizedPnl, 0);
     assert.ok(result.charges > 0);
-    assert.ok(result.netPnl < result.realizedPnl);
+    assert.equal(result.netPnl, result.realizedPnl);
 });

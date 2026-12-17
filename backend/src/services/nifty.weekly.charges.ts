@@ -55,6 +55,6 @@ export function calculatePortfolioPnl(positions: readonly ChargePosition[]): Por
         realizedPnl,
         unrealizedPnl,
         charges,
-        netPnl: realizedPnl + unrealizedPnl - charges
+        netPnl: realizedPnl + unrealizedPnl
     };
 }
