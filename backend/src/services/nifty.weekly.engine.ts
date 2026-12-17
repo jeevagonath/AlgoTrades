@@ -241,6 +241,80 @@ class NiftyWeeklyEngine {
         return db.getNiftyWeeklyRuns();
     }
 
+    async getAnalytics(): Promise<{
+        summary: {
+            totalTrades: number;
+            grossPnl: number;
+            netPnl: number;
+            charges: number;
+            wins: number;
+            losses: number;
+            winRate: number;
+            bestTrade: number;
+            worstTrade: number;
+        };
+        trades: Array<{
+            weeklyExpiry: string;
+            status: string;
+            mode: 'VIRTUAL' | 'LIVE';
+            entryDate: string;
+            createdAt: string;
+            completedAt: string;
+            grossPnl: number;
+            realizedPnl: number;
+            unrealizedPnl: number;
+            charges: number;
+            netPnl: number;
+            reason: string;
+        }>;
+    }> {
+        const rows = await db.getNiftyWeeklyRuns(100);
+        const trades = rows
+            .map((row: any) => {
+                const data = row.data || {};
+                const grossPnl = Number.isFinite(Number(data.netPnl))
+                    ? Number(data.netPnl)
+                    : Number(data.realizedPnl || 0) + Number(data.unrealizedPnl || 0);
+                const charges = Number(data.estimatedCharges || 0);
+                return {
+                    weeklyExpiry: row.weekly_expiry,
+                    status: row.status,
+                    mode: data.mode === 'LIVE' ? 'LIVE' as const : 'VIRTUAL' as const,
+                    entryDate: data.entryDate || '',
+                    createdAt: data.createdAt || '',
+                    completedAt: data.completedAt || '',
+                    grossPnl,
+                    realizedPnl: Number(data.realizedPnl || 0),
+                    unrealizedPnl: Number(data.unrealizedPnl || 0),
+                    charges,
+                    netPnl: grossPnl - charges,
+                    reason: data.reason || ''
+                };
+            })
+            .filter((trade: any) => trade.status === 'COMPLETE' || trade.status === 'ACTIVE');
+
+        const grossPnl = trades.reduce((sum, trade) => sum + trade.grossPnl, 0);
+        const charges = trades.reduce((sum, trade) => sum + trade.charges, 0);
+        const pnlValues = trades.map(trade => trade.netPnl);
+        const wins = pnlValues.filter(value => value > 0).length;
+        const losses = pnlValues.filter(value => value < 0).length;
+
+        return {
+            summary: {
+                totalTrades: trades.length,
+                grossPnl,
+                netPnl: grossPnl - charges,
+                charges,
+                wins,
+                losses,
+                winRate: trades.length > 0 ? (wins / trades.length) * 100 : 0,
+                bestTrade: pnlValues.length > 0 ? Math.max(...pnlValues) : 0,
+                worstTrade: pnlValues.length > 0 ? Math.min(...pnlValues) : 0
+            },
+            trades
+        };
+    }
+
     async updateConfig(input: Partial<NiftyWeeklyConfig>): Promise<EngineState> {
         if (this.state.status === 'PREPARING'
             || (this.state.activeRun && ['ENTERING', 'ACTIVE', 'EXITING'].includes(this.state.status))) {

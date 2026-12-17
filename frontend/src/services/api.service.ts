@@ -151,6 +151,10 @@ export const niftyWeeklyApi = {
         const response = await apiClient.get('/nifty-weekly/runs');
         return response.data.data;
     },
+    getAnalytics: async () => {
+        const response = await apiClient.get('/nifty-weekly/analytics');
+        return response.data.data;
+    },
     updateConfig: async (config: object) => {
         const response = await apiClient.put('/nifty-weekly/config', config);
         return response.data;

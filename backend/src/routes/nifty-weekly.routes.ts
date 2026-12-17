@@ -17,6 +17,11 @@ export async function niftyWeeklyRoutes(app: FastifyInstance) {
         data: await niftyWeeklyEngine.getRuns()
     }));
 
+    app.get('/analytics', async () => ({
+        status: 'success',
+        data: await niftyWeeklyEngine.getAnalytics()
+    }));
+
     app.put('/config', async (request, reply) => {
         try {
             const body = request.body as Record<string, unknown> | null;

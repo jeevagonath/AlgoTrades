@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import axios from 'axios';
-import { AlertTriangle, Play, Power, Save, Shield, Square } from 'lucide-react';
+import { AlertTriangle, BarChart3, Play, Power, Save, Shield, Square, X } from 'lucide-react';
 import { niftyWeeklyApi } from '@/services/api.service';
 import { socketService } from '@/services/socket.service';
 
@@ -63,6 +63,36 @@ interface NiftyWeeklyPriceUpdate {
     realizedPnl: number;
     unrealizedPnl: number;
     estimatedCharges: number;
+}
+
+interface NiftyAnalyticsTrade {
+    weeklyExpiry: string;
+    status: string;
+    mode: 'VIRTUAL' | 'LIVE';
+    entryDate: string;
+    createdAt: string;
+    completedAt: string;
+    grossPnl: number;
+    realizedPnl: number;
+    unrealizedPnl: number;
+    charges: number;
+    netPnl: number;
+    reason: string;
+}
+
+interface NiftyAnalytics {
+    summary: {
+        totalTrades: number;
+        grossPnl: number;
+        netPnl: number;
+        charges: number;
+        wins: number;
+        losses: number;
+        winRate: number;
+        bestTrade: number;
+        worstTrade: number;
+    };
+    trades: NiftyAnalyticsTrade[];
 }
 
 interface StrategyLog {
@@ -135,6 +165,9 @@ export function NiftyWeeklyWorkspace() {
     const [saving, setSaving] = useState(false);
     const [startingVirtualEntry, setStartingVirtualEntry] = useState(false);
     const [startingLiveEntry, setStartingLiveEntry] = useState(false);
+    const [analytics, setAnalytics] = useState<NiftyAnalytics | null>(null);
+    const [showAnalytics, setShowAnalytics] = useState(false);
+    const [loadingAnalytics, setLoadingAnalytics] = useState(false);
     const [error, setError] = useState('');
     const activeRun = engine?.activeRun || null;
     const activeMode = engine?.activeRun?.mode || engine?.config.MODE || 'VIRTUAL';
@@ -291,6 +324,22 @@ export function NiftyWeeklyWorkspace() {
         }
     };
 
+    const openAnalytics = async () => {
+        setShowAnalytics(true);
+        setLoadingAnalytics(true);
+        try {
+            const data = await niftyWeeklyApi.getAnalytics();
+            setAnalytics(data);
+        } catch (requestError) {
+            const message = axios.isAxiosError(requestError)
+                ? requestError.response?.data?.message || requestError.message
+                : requestError instanceof Error ? requestError.message : String(requestError);
+            setError(message);
+        } finally {
+            setLoadingAnalytics(false);
+        }
+    };
+
     const disable = async () => {
         try {
             const response = await niftyWeeklyApi.disable();
@@ -337,6 +386,13 @@ export function NiftyWeeklyWorkspace() {
                         : 'bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-200'}`}>
                         {activeMode === 'VIRTUAL' ? 'VIRTUAL PAPER' : 'LIVE ORDERS'}
                     </span>
+                    <button
+                        type="button"
+                        onClick={() => void openAnalytics()}
+                        className="inline-flex items-center gap-2 rounded-lg border border-violet-300 px-4 py-2 text-xs font-bold text-violet-700 hover:bg-violet-50 dark:border-violet-800 dark:text-violet-300 dark:hover:bg-violet-950/30"
+                    >
+                        <BarChart3 className="h-4 w-4" /> P&L analytics
+                    </button>
                     {engine?.config.MODE === 'VIRTUAL' && !activeRun && (
                         <button
                             type="button"
@@ -566,6 +622,92 @@ export function NiftyWeeklyWorkspace() {
                     )}
                 </div>
             </div>
+            {showAnalytics && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4" role="dialog" aria-modal="true">
+                    <div className="max-h-[90vh] w-full max-w-5xl overflow-y-auto rounded-2xl border border-border bg-card shadow-2xl">
+                        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-border bg-card px-5 py-4">
+                            <div>
+                                <h2 className="text-lg font-black text-foreground">NIFTY P&amp;L Analytics</h2>
+                                <p className="mt-1 text-xs text-slate-500">Completed and active strategy trades</p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setShowAnalytics(false)}
+                                className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                aria-label="Close P&L analytics"
+                            >
+                                <X className="h-5 w-5" />
+                            </button>
+                        </div>
+
+                        {loadingAnalytics ? (
+                            <div className="p-10 text-center text-sm text-slate-500">Loading trade analytics…</div>
+                        ) : analytics ? (
+                            <div className="space-y-5 p-5">
+                                <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+                                    <SmallMetric label="Total trades" value={String(analytics.summary.totalTrades)} />
+                                    <SmallMetric label="Gross P&L" value={formatMoney(analytics.summary.grossPnl)} />
+                                    <SmallMetric label="Net P&L" value={formatMoney(analytics.summary.netPnl)} />
+                                    <SmallMetric label="Estimated charges" value={formatMoney(analytics.summary.charges)} />
+                                    <SmallMetric label="Wins" value={String(analytics.summary.wins)} />
+                                    <SmallMetric label="Losses" value={String(analytics.summary.losses)} />
+                                    <SmallMetric label="Win rate" value={`${analytics.summary.winRate.toFixed(1)}%`} />
+                                    <SmallMetric label="Best / worst" value={`${formatMoney(analytics.summary.bestTrade)} / ${formatMoney(analytics.summary.worstTrade)}`} />
+                                </div>
+
+                                <div className="overflow-x-auto rounded-xl border border-border">
+                                    <table className="w-full min-w-[900px] text-left text-xs">
+                                        <thead className="bg-background text-[10px] uppercase tracking-wider text-slate-500">
+                                            <tr>
+                                                <th className="px-4 py-3">Expiry</th>
+                                                <th className="px-4 py-3">Mode</th>
+                                                <th className="px-4 py-3">Entry date</th>
+                                                <th className="px-4 py-3">Entry time</th>
+                                                <th className="px-4 py-3">Status</th>
+                                                <th className="px-4 py-3 text-right">Realized</th>
+                                                <th className="px-4 py-3 text-right">Unrealized</th>
+                                                <th className="px-4 py-3 text-right">Charges</th>
+                                                <th className="px-4 py-3 text-right">Net P&amp;L</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {analytics.trades.length ? analytics.trades.map(trade => (
+                                                <tr key={trade.weeklyExpiry} className="border-t border-border">
+                                                    <td className="px-4 py-3 font-semibold text-foreground">{formatEntryDate(trade.weeklyExpiry)}</td>
+                                                    <td className="px-4 py-3">
+                                                        <span className={trade.mode === 'LIVE' ? 'font-bold text-rose-600' : 'font-bold text-sky-600'}>
+                                                            {trade.mode}
+                                                        </span>
+                                                    </td>
+                                                    <td className="px-4 py-3">{formatEntryDate(trade.entryDate)}</td>
+                                                    <td className="px-4 py-3">{formatEntryTime(trade.createdAt)}</td>
+                                                    <td className="px-4 py-3">{trade.status}</td>
+                                                    <td className="px-4 py-3 text-right">{formatMoney(trade.realizedPnl)}</td>
+                                                    <td className={`px-4 py-3 text-right ${trade.unrealizedPnl >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                                                        {formatMoney(trade.unrealizedPnl)}
+                                                    </td>
+                                                    <td className="px-4 py-3 text-right">{formatMoney(trade.charges)}</td>
+                                                    <td className={`px-4 py-3 text-right font-black ${trade.netPnl >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                                                        {formatMoney(trade.netPnl)}
+                                                    </td>
+                                                </tr>
+                                            )) : (
+                                                <tr>
+                                                    <td colSpan={9} className="px-4 py-8 text-center text-slate-500">
+                                                        No completed or active NIFTY trades found.
+                                                    </td>
+                                                </tr>
+                                            )}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        ) : (
+                            <div className="p-10 text-center text-sm text-slate-500">P&amp;L analytics unavailable.</div>
+                        )}
+                    </div>
+                </div>
+            )}
         </section>
     );
 }
