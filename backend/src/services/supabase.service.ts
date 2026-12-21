@@ -247,7 +247,7 @@ export const db = {
     async getCrudeBreakoutDay(tradeDate: string) {
         const { data, error } = await supabase
             .from('crude_oil_breakout_days')
-            .select('trade_date, status, trade_initiated, data')
+            .select('trade_date, status, trade_initiated, buy_trade_initiated, sell_trade_initiated, data')
             .eq('trade_date', tradeDate)
             .maybeSingle();
         if (error) throw new Error(`Could not load Crude breakout day ${tradeDate}: ${error.message}`);
@@ -257,7 +257,7 @@ export const db = {
     async getActiveCrudeBreakoutDay() {
         const { data, error } = await supabase
             .from('crude_oil_breakout_days')
-            .select('trade_date, status, trade_initiated, data')
+            .select('trade_date, status, trade_initiated, buy_trade_initiated, sell_trade_initiated, data')
             .in('status', ['ENTERING', 'ACTIVE', 'EXITING'])
             .order('trade_date', { ascending: false })
             .limit(1)
@@ -273,44 +273,57 @@ export const db = {
                 trade_date: tradeDate,
                 status,
                 trade_initiated: false,
+                buy_trade_initiated: false,
+                sell_trade_initiated: false,
                 data,
                 updated_at: new Date().toISOString()
             })
-            .select('trade_date, status, trade_initiated, data')
+            .select('trade_date, status, trade_initiated, buy_trade_initiated, sell_trade_initiated, data')
             .single();
         if (error?.code === '23505') return null;
         if (error) throw new Error(`Could not create Crude breakout day: ${error.message}`);
         return row;
     },
 
-    async claimCrudeBreakoutTrade(tradeDate: string, status: string, data: object) {
+    async claimCrudeBreakoutTrade(
+        tradeDate: string,
+        direction: 'BUY' | 'SELL',
+        status: string,
+        data: object
+    ) {
+        const directionColumn = direction === 'BUY' ? 'buy_trade_initiated' : 'sell_trade_initiated';
         const { data: row, error } = await supabase
             .from('crude_oil_breakout_days')
             .update({
                 status,
                 trade_initiated: true,
+                [directionColumn]: true,
                 data,
                 updated_at: new Date().toISOString()
             })
             .eq('trade_date', tradeDate)
-            .eq('trade_initiated', false)
-            .select('trade_date, status, trade_initiated, data')
+            .eq('status', 'READY')
+            .eq(directionColumn, false)
+            .select('trade_date, status, trade_initiated, buy_trade_initiated, sell_trade_initiated, data')
             .maybeSingle();
         if (error) throw new Error(`Could not claim Crude breakout trade for ${tradeDate}: ${error.message}`);
         return row;
     },
 
     async updateCrudeBreakoutDay(tradeDate: string, status: string, tradeInitiated: boolean, data: object) {
+        const crudeDay = data as { buyTradeInitiated?: boolean; sellTradeInitiated?: boolean };
         const { data: row, error } = await supabase
             .from('crude_oil_breakout_days')
             .update({
                 status,
                 trade_initiated: tradeInitiated,
+                buy_trade_initiated: crudeDay.buyTradeInitiated === true,
+                sell_trade_initiated: crudeDay.sellTradeInitiated === true,
                 data,
                 updated_at: new Date().toISOString()
             })
             .eq('trade_date', tradeDate)
-            .select('trade_date, status, trade_initiated, data')
+            .select('trade_date, status, trade_initiated, buy_trade_initiated, sell_trade_initiated, data')
             .single();
         if (error) throw new Error(`Could not update Crude breakout day ${tradeDate}: ${error.message}`);
         return row;
@@ -319,11 +332,51 @@ export const db = {
     async getCrudeBreakoutDays(limit: number = 100) {
         const { data, error } = await supabase
             .from('crude_oil_breakout_days')
-            .select('trade_date, status, trade_initiated, data, updated_at')
+            .select('trade_date, status, trade_initiated, buy_trade_initiated, sell_trade_initiated, data, updated_at')
             .order('trade_date', { ascending: false })
             .limit(limit);
         if (error) throw new Error(`Could not load Crude breakout history: ${error.message}`);
         return data || [];
+    },
+
+    async saveCrudeBreakoutTradeAnalytics(trade: {
+        tradeId: string;
+        mode: 'VIRTUAL' | 'LIVE';
+        instrument: string;
+        symbol: string;
+        direction: 'BUY' | 'SELL';
+        entryPrice: number;
+        exitPrice: number;
+        quantity: number;
+        pnl: number;
+        entryTime: string;
+        exitTime: string;
+        exitReason: string;
+    }) {
+        const { data, error } = await supabase
+            .from('trade_history')
+            .upsert({
+                strategy_trade_key: trade.tradeId,
+                strategy: 'CRUDE_OIL_5PM_BREAKOUT',
+                instrument: trade.instrument,
+                symbol: trade.symbol,
+                direction: trade.direction,
+                entry_price: trade.entryPrice,
+                exit_price: trade.exitPrice,
+                quantity: trade.quantity,
+                is_virtual: trade.mode === 'VIRTUAL',
+                pnl: trade.pnl,
+                peak_profit: 0,
+                peak_loss: 0,
+                status: 'COMPLETE',
+                reason: `Crude breakout ${trade.direction}: ${trade.exitReason}`,
+                entry_time: trade.entryTime,
+                exit_time: trade.exitTime
+            }, { onConflict: 'strategy_trade_key' })
+            .select('id')
+            .single();
+        if (error) throw new Error(`Could not save Crude trade analytics ${trade.tradeId}: ${error.message}`);
+        return data;
     },
 
     async addCrudeBreakoutLog(tradeDate: string | null, level: string, message: string) {
@@ -725,10 +778,12 @@ export const db = {
                 .order('exit_time', { ascending: false });
 
             if (filters.startDate) {
-                query = query.gte('exit_time', filters.startDate);
+                query = query.gte('exit_time', `${filters.startDate}T00:00:00.000Z`);
             }
             if (filters.endDate) {
-                query = query.lte('exit_time', filters.endDate);
+                const endExclusive = new Date(`${filters.endDate}T00:00:00.000Z`);
+                endExclusive.setUTCDate(endExclusive.getUTCDate() + 1);
+                query = query.lt('exit_time', endExclusive.toISOString());
             }
             if (filters.isVirtual !== undefined) {
                 query = query.eq('is_virtual', filters.isVirtual);
@@ -759,10 +814,12 @@ export const db = {
                 .select('id, exit_time, pnl, is_virtual');
 
             if (filters.startDate) {
-                query = query.gte('exit_time', filters.startDate);
+                query = query.gte('exit_time', `${filters.startDate}T00:00:00.000Z`);
             }
             if (filters.endDate) {
-                query = query.lte('exit_time', filters.endDate);
+                const endExclusive = new Date(`${filters.endDate}T00:00:00.000Z`);
+                endExclusive.setUTCDate(endExclusive.getUTCDate() + 1);
+                query = query.lt('exit_time', endExclusive.toISOString());
             }
             if (filters.isVirtual !== undefined) {
                 query = query.eq('is_virtual', filters.isVirtual);
@@ -843,10 +900,12 @@ export const db = {
                 .select('pnl, peak_profit, peak_loss, exit_time');
 
             if (filters.startDate) {
-                query = query.gte('exit_time', filters.startDate);
+                query = query.gte('exit_time', `${filters.startDate}T00:00:00.000Z`);
             }
             if (filters.endDate) {
-                query = query.lte('exit_time', filters.endDate);
+                const endExclusive = new Date(`${filters.endDate}T00:00:00.000Z`);
+                endExclusive.setUTCDate(endExclusive.getUTCDate() + 1);
+                query = query.lt('exit_time', endExclusive.toISOString());
             }
             if (filters.isVirtual !== undefined) {
                 query = query.eq('is_virtual', filters.isVirtual);

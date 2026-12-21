@@ -23,35 +23,66 @@ interface CrudeConfig {
     REFERENCE_START_TIME: string;
     REFERENCE_END_TIME: string;
     TARGET_MULTIPLIER: number;
-    STOP_LOSS_MULTIPLIER: number;
-    MAX_TRADES_PER_DAY: number;
+    MAX_TRADES_PER_DAY: 2;
     SESSION_OPEN_TIME: string;
     SESSION_CLOSE_TIME: string;
     SQUARE_OFF_TIME: string;
-    MAX_RISK_INR: number;
     SESSION_OVERRIDES: Record<string, SessionOverride>;
+}
+
+interface CrudeTradeRecord {
+    tradeId: string;
+    direction: 'BUY' | 'SELL';
+    status: string;
+    mode: ExecutionMode;
+    instrument: CrudeInstrument;
+    symbol: string;
+    triggerPrice: number;
+    estimatedRisk: number;
+    requestedQuantity: number;
+    entryPrice: number;
+    stopLoss: number;
+    target: number;
+    initialStopLoss: number;
+    initialTarget: number;
+    entryTime: string;
+    levelHistory: CrudeLevelSnapshot[];
+    exitPrice: number;
+    exitReason: string;
+    realizedPnl: number;
+    unrealizedPnl: number;
+    createdAt: string;
+    completedAt: string | null;
+    error: string | null;
 }
 
 interface CrudeDay {
     tradeDate: string;
     status: string;
     tradeInitiated: boolean;
+    tradeId?: string;
     mode: ExecutionMode;
     instrument: CrudeInstrument;
     contract: { token: string; symbol: string; expiry: string; lotSize: number } | null;
     reference: { high: number; low: number; range: number } | null;
     referencePreview?: { high: number; low: number; range: number; updatedAt: string } | null;
     direction: 'BUY' | 'SELL' | null;
+    trades?: CrudeTradeRecord[];
     breakoutStatus: string;
     triggerPrice: number;
     estimatedRisk: number;
     requiredMargin: number;
     availableMargin: number;
+    marginError?: string | null;
     requestedQuantity: number;
     openQuantity: number;
     entryPrice: number;
     stopLoss: number;
     target: number;
+    initialStopLoss?: number;
+    initialTarget?: number;
+    trailingActive?: boolean;
+    levelHistory?: CrudeLevelSnapshot[];
     currentPrice: number;
     lastPriceAt: string;
     priceSource?: 'WEBSOCKET' | 'REST' | null;
@@ -61,6 +92,13 @@ interface CrudeDay {
     realizedPnl: number;
     unrealizedPnl: number;
     error: string | null;
+}
+
+interface CrudeLevelSnapshot {
+    at: string;
+    reason: string;
+    stopLoss: number;
+    target: number;
 }
 
 interface CrudeEngine {
@@ -115,12 +153,10 @@ const INITIAL_CONFIG: CrudeConfig = {
     REFERENCE_START_TIME: '17:00',
     REFERENCE_END_TIME: '18:00',
     TARGET_MULTIPLIER: 2,
-    STOP_LOSS_MULTIPLIER: 1,
-    MAX_TRADES_PER_DAY: 1,
+    MAX_TRADES_PER_DAY: 2,
     SESSION_OPEN_TIME: '09:15',
     SESSION_CLOSE_TIME: '23:30',
     SQUARE_OFF_TIME: '23:30',
-    MAX_RISK_INR: 5000,
     SESSION_OVERRIDES: {}
 };
 
@@ -409,6 +445,7 @@ export function CrudeBreakoutWorkspace() {
                 {config.MODE === 'VIRTUAL'
                     ? 'Paper trading is armed by default, uses Shoonya MCX prices to simulate entry/exit fills, and never submits broker orders.'
                     : 'LIVE mode uses Shoonya-supported MCX MIS limit orders. Entry uses a 1-point directional buffer; SL-LMT and target LMT are separate client-managed exits, not atomic OCO.'}
+                {' '}After +1R, Crude moves the stop to entry ±2 points, then trails at 2× Wilder ATR(14) on completed 5-minute candles; the target shifts by the same favorable amount.
             </div>
 
             {(error || engine?.lastError || engine?.status === 'SETUP_REQUIRED') && (
@@ -465,11 +502,30 @@ export function CrudeBreakoutWorkspace() {
                             <div className="grid gap-3 p-4 sm:grid-cols-2">
                                 <Metric label="Actual entry price" value={day.entryPrice ? money(day.entryPrice) : 'Awaiting fill'} />
                                 <Metric label="Actual exit / reason" value={day.exitPrice ? `${money(day.exitPrice)} · ${day.exitReason}` : day.exitReason || '—'} />
-                                <Metric label="Margin required / available" value={`${money(day.requiredMargin)} / ${money(day.availableMargin)}`} />
-                                <Metric label="Risk limit" value={`${money(day.estimatedRisk)} / ${money(config.MAX_RISK_INR)}`} />
+                                <Metric
+                                    label="Margin required / available"
+                                    value={day.contract
+                                        ? `${day.requiredMargin > 0 ? money(day.requiredMargin) : day.marginError ? 'Unavailable' : 'Refreshing…'} / ${day.marginError ? 'Unavailable' : money(day.availableMargin)}`
+                                        : 'Waiting for contract'}
+                                />
                                 <p className="sm:col-span-2 text-xs text-slate-500">
                                     Contract lot size: {day.contract?.lotSize || '—'} · Lots: {config.LOTS} · Quantity: {day.requestedQuantity || '—'} · Last feed: {day.lastPriceAt || '—'}
                                 </p>
+                                {day.levelHistory?.length ? (
+                                    <div className="sm:col-span-2 rounded-lg border border-border bg-background p-3">
+                                        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">Original and trailing SL / target</h3>
+                                        <div className="mt-2 max-h-52 space-y-2 overflow-y-auto">
+                                            {day.levelHistory.map((level, index) => (
+                                                <div key={`${level.at}-${index}`} className="grid gap-1 border-t border-border pt-2 text-xs sm:grid-cols-[minmax(120px,1fr)_auto_auto] sm:items-center">
+                                                    <span className="font-semibold">{index === 0 ? 'Original' : `Update ${index}`} · {level.reason}</span>
+                                                    <span className="text-slate-500">{new Date(level.at).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour12: false })} IST</span>
+                                                    <span className="font-bold">SL {money(level.stopLoss)} · Target {money(level.target)}</span>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                ) : null}
+                                {day.marginError && <p className="sm:col-span-2 text-sm font-semibold text-amber-600">{day.marginError}</p>}
                                 {day.error && <p className="sm:col-span-2 text-sm font-semibold text-rose-600">{day.error}</p>}
                             </div>
                         ) : (
@@ -481,7 +537,7 @@ export function CrudeBreakoutWorkspace() {
                         <div className="flex items-center justify-between border-b border-border p-4">
                             <div>
                                 <h2 className="font-bold text-foreground">Daily trade history</h2>
-                                <p className="mt-1 text-xs text-slate-500">One initiated or completed trade maximum per trading date</p>
+                                <p className="mt-1 text-xs text-slate-500">At most one BUY breakout and one SELL breakout per trading date</p>
                             </div>
                             <Activity className="h-5 w-5 text-blue-600" />
                         </div>
@@ -494,19 +550,34 @@ export function CrudeBreakoutWorkspace() {
                                             <th className="px-4 py-3">Entry</th>
                                             <th className="px-4 py-3">Exit</th>
                                             <th className="px-4 py-3">Reason</th>
+                                            <th className="px-4 py-3">SL / target progression</th>
                                             <th className="px-4 py-3 text-right">P&L</th>
                                             <th className="px-4 py-3">Status / mode</th>
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        {tradingHistory.map(row => {
+                                        {tradingHistory.map((row, index) => {
                                             const trade = row.data;
                                             return (
-                                                <tr key={row.trade_date} className="border-t border-border">
+                                                <tr key={`${row.trade_date}-${trade.tradeId || trade.direction || index}`} className="border-t border-border">
                                                     <td className="px-4 py-3 font-semibold">{row.trade_date}<br /><span className="font-normal text-slate-500">{trade.contract?.symbol || trade.instrument}</span></td>
                                                     <td className="px-4 py-3">{trade.direction || '—'} {trade.entryPrice ? money(trade.entryPrice) : '—'}</td>
                                                     <td className="px-4 py-3">{trade.exitPrice ? money(trade.exitPrice) : '—'}</td>
                                                     <td className="px-4 py-3">{trade.exitReason || trade.error || '—'}</td>
+                                                    <td className="px-4 py-3">
+                                                        {trade.levelHistory?.length ? (
+                                                            <details>
+                                                                <summary className="cursor-pointer font-semibold">{trade.levelHistory.length} level updates</summary>
+                                                                <ol className="mt-2 space-y-1">
+                                                                    {trade.levelHistory.map((level, index) => (
+                                                                        <li key={`${level.at}-${index}`}>
+                                                                            {index === 0 ? 'Original' : `Update ${index}`} · {level.reason} · {new Date(level.at).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour12: false })} IST · SL {money(level.stopLoss)} · Target {money(level.target)}
+                                                                        </li>
+                                                                    ))}
+                                                                </ol>
+                                                            </details>
+                                                        ) : '—'}
+                                                    </td>
                                                     <td className={`px-4 py-3 text-right font-bold ${pnlTone(trade.realizedPnl || 0)}`}>{money(trade.realizedPnl)}</td>
                                                     <td className="px-4 py-3">{row.status} · {trade.mode}</td>
                                                 </tr>
@@ -588,15 +659,13 @@ export function CrudeBreakoutWorkspace() {
                         </label>
                         <ConfigInput label="Lots" value={config.LOTS} onChange={value => setNumber('LOTS', value)} disabled={configLocked} />
                         <ConfigInput label="Entry start (IST)" type="time" value={config.ENTRY_START_TIME} onChange={value => setText('ENTRY_START_TIME', value)} disabled={configLocked} />
-                        <ConfigInput label="Stop-loss multiplier" value={config.STOP_LOSS_MULTIPLIER} onChange={value => setNumber('STOP_LOSS_MULTIPLIER', value)} disabled={configLocked} />
                         <ConfigInput label="Target multiplier" value={config.TARGET_MULTIPLIER} onChange={value => setNumber('TARGET_MULTIPLIER', value)} disabled={configLocked} />
                         <ConfigInput label="Max trades per day (fixed)" value={config.MAX_TRADES_PER_DAY} onChange={() => undefined} disabled />
-                        <ConfigInput label="Maximum risk per trade (₹)" value={config.MAX_RISK_INR} onChange={value => setNumber('MAX_RISK_INR', value)} disabled={configLocked} />
                         <ConfigInput label="Session open (IST)" type="time" value={config.SESSION_OPEN_TIME} onChange={value => setText('SESSION_OPEN_TIME', value)} disabled={configLocked} />
                         <ConfigInput label="Session close (IST)" type="time" value={config.SESSION_CLOSE_TIME} onChange={value => setText('SESSION_CLOSE_TIME', value)} disabled={configLocked} />
                         <ConfigInput label="Intraday square-off (IST)" type="time" value={config.SQUARE_OFF_TIME} onChange={value => setText('SQUARE_OFF_TIME', value)} disabled={configLocked} />
                         <div className="col-span-2 rounded-lg border border-border bg-background p-3 text-xs text-slate-500">
-                            Reference candle is fixed at 17:00–18:00 IST. Default MCX hours and square-off are 09:15–23:30 IST.
+                            Reference candle is fixed at 17:00–18:00 IST. One BUY and one SELL breakout are allowed per day, only after the open trade closes. Default MCX hours and square-off are 09:15–23:30 IST.
                         </div>
                         <label className="col-span-2 space-y-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
                             Per-date MCX session overrides (JSON)

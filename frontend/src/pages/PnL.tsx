@@ -31,6 +31,14 @@ interface TradeWithPositions {
     pnl: number;
     is_virtual: boolean;
     position_history_log: any[];
+    strategy?: string | null;
+    instrument?: string | null;
+    symbol?: string | null;
+    direction?: 'BUY' | 'SELL' | null;
+    entry_price?: number | null;
+    exit_price?: number | null;
+    quantity?: number | null;
+    reason?: string | null;
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -294,6 +302,67 @@ export default function PnL() {
 
                 {/* ── Calendar Heatmap ───────────────────────────────── */}
                 <CalendarHeatmap data={dailyPnL} startDate={startDate} endDate={endDate} />
+
+                {/* ── Individual trade entries ──────────────────────── */}
+                <div className="bg-card rounded-2xl border border-border shadow-sm overflow-hidden transition-colors">
+                    <div className="px-6 py-5 border-b border-border">
+                        <h2 className="text-base font-bold text-foreground">Individual trade entries</h2>
+                        <p className="text-xs text-slate-400 dark:text-slate-500 mt-0.5">
+                            Each completed strategy trade is listed separately, including Crude BUY and SELL entries.
+                        </p>
+                    </div>
+                    {tradeHistory.length ? (
+                        <div className="overflow-x-auto">
+                            <table className="w-full min-w-[760px] text-left text-xs">
+                                <thead className="bg-background text-[10px] uppercase tracking-wider text-slate-500">
+                                    <tr>
+                                        <th className="px-5 py-3">Closed</th>
+                                        <th className="px-5 py-3">Strategy / instrument</th>
+                                        <th className="px-5 py-3">Side</th>
+                                        <th className="px-5 py-3 text-right">Entry</th>
+                                        <th className="px-5 py-3 text-right">Exit</th>
+                                        <th className="px-5 py-3 text-right">Quantity</th>
+                                        <th className="px-5 py-3 text-right">P&amp;L</th>
+                                        <th className="px-5 py-3">Exit reason</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {tradeHistory.map(trade => (
+                                        <tr key={trade.id} className="border-t border-border">
+                                            <td className="px-5 py-3 whitespace-nowrap">
+                                                {new Date(trade.exit_time).toLocaleString('en-IN')}
+                                            </td>
+                                            <td className="px-5 py-3">
+                                                <div className="font-semibold text-foreground">
+                                                    {trade.strategy === 'CRUDE_OIL_5PM_BREAKOUT'
+                                                        ? 'Crude 5 PM breakout'
+                                                        : trade.strategy || 'Strategy trade'}
+                                                </div>
+                                                <div className="text-slate-500">
+                                                    {[trade.instrument, trade.symbol].filter(Boolean).join(' · ') || '—'}
+                                                </div>
+                                            </td>
+                                            <td className="px-5 py-3 font-semibold">{trade.direction || '—'}</td>
+                                            <td className="px-5 py-3 text-right font-mono">
+                                                {trade.entry_price == null ? '—' : fmt(trade.entry_price, false)}
+                                            </td>
+                                            <td className="px-5 py-3 text-right font-mono">
+                                                {trade.exit_price == null ? '—' : fmt(trade.exit_price, false)}
+                                            </td>
+                                            <td className="px-5 py-3 text-right font-mono">{trade.quantity ?? '—'}</td>
+                                            <td className={`px-5 py-3 text-right font-mono font-bold ${trade.pnl >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                                                {fmt(trade.pnl)}
+                                            </td>
+                                            <td className="px-5 py-3">{trade.reason || '—'}</td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    ) : (
+                        <p className="px-6 py-8 text-sm text-slate-500">No completed trade entries are available for this date range and mode.</p>
+                    )}
+                </div>
 
                 {/* ── Charges & Taxes Section ────────────────────────── */}
                 <div className="bg-card rounded-2xl border border-border shadow-sm overflow-hidden transition-colors">

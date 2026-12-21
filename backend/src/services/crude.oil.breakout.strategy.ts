@@ -21,6 +21,13 @@ export interface CrudeCandle {
     intc?: string | number;
 }
 
+export interface CrudeFiveMinuteCandle {
+    time: number;
+    high: number;
+    low: number;
+    close: number;
+}
+
 const MONTHS: Record<string, number> = {
     JAN: 0, FEB: 1, MAR: 2, APR: 3, MAY: 4, JUN: 5,
     JUL: 6, AUG: 7, SEP: 8, OCT: 9, NOV: 10, DEC: 11
@@ -92,6 +99,35 @@ export function selectCrudeContract<T extends CrudeContract>(
 
 function parseCandleDateTime(value: string, tradeDate: string): { date: string; hour: number; minute: number } | null {
     const text = value.trim().toUpperCase();
+    const isoLocal = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::\d{2})?$/.exec(text);
+    if (isoLocal) {
+        return {
+            date: `${isoLocal[1]}-${isoLocal[2]}-${isoLocal[3]}`,
+            hour: Number(isoLocal[4]),
+            minute: Number(isoLocal[5])
+        };
+    }
+
+    if (/^\d{4}-\d{2}-\d{2}T/.test(text)) {
+        const date = new Date(text);
+        if (Number.isNaN(date.getTime())) return null;
+        const parts = new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Asia/Kolkata',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+            hourCycle: 'h23'
+        }).formatToParts(date);
+        const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+        return {
+            date: `${values.year}-${values.month}-${values.day}`,
+            hour: Number(values.hour),
+            minute: Number(values.minute)
+        };
+    }
+
     const dateTime = /^(\d{1,2})[- ]([A-Z]{3})[- ](\d{4})[ T](\d{1,2}):(\d{2})(?::\d{2})?$/.exec(text);
     if (dateTime && MONTHS[dateTime[2]] !== undefined) {
         const date = new Date(Date.UTC(Number(dateTime[3]), MONTHS[dateTime[2]], Number(dateTime[1])));
@@ -137,6 +173,53 @@ function parseCandleDateTime(value: string, tradeDate: string): { date: string; 
         return { date: tradeDate, hour, minute };
     }
     return null;
+}
+
+export function getCompletedCrudeFiveMinuteCandles(
+    candles: readonly CrudeCandle[],
+    tradeDate: string,
+    now: number
+): CrudeFiveMinuteCandle[] {
+    const values = new Map<number, CrudeFiveMinuteCandle>();
+    for (const candle of candles) {
+        const parsed = parseCandleDateTime(String(candle.time || candle.ssboe || ''), tradeDate);
+        if (!parsed || parsed.date !== tradeDate || parsed.minute % 5 !== 0) continue;
+
+        const [year, month, day] = parsed.date.split('-').map(Number);
+        const time = Date.UTC(year, month - 1, day, parsed.hour, parsed.minute) - 330 * 60_000;
+        if (time + 5 * 60_000 > now) continue;
+
+        const high = Number(candle.inth);
+        const low = Number(candle.intl);
+        const close = Number(candle.intc);
+        if (![high, low, close].every(Number.isFinite) || high < low || low <= 0 || close <= 0) continue;
+        values.set(time, { time, high, low, close });
+    }
+    return [...values.values()].sort((left, right) => left.time - right.time);
+}
+
+export function calculateCrudeAtr(
+    candles: readonly CrudeFiveMinuteCandle[],
+    index: number,
+    period = 14
+): number | null {
+    if (!Number.isInteger(index) || index < 0 || !Number.isInteger(period) || period < 1) {
+        throw new Error('ATR index must be non-negative and period must be a positive whole number');
+    }
+    if (index >= candles.length || index < period - 1) return null;
+
+    const trueRanges = candles.slice(0, index + 1).map((candle, candleIndex) => {
+        const range = candle.high - candle.low;
+        if (candleIndex === 0) return range;
+        const previousClose = candles[candleIndex - 1].close;
+        return Math.max(range, Math.abs(candle.high - previousClose), Math.abs(candle.low - previousClose));
+    });
+
+    let atr = trueRanges.slice(0, period).reduce((sum, range) => sum + range, 0) / period;
+    for (let candleIndex = period; candleIndex <= index; candleIndex += 1) {
+        atr = (atr * (period - 1) + trueRanges[candleIndex]) / period;
+    }
+    return atr;
 }
 
 export function calculateReferenceCandle(
@@ -192,27 +275,70 @@ export function getBreakoutDirection(
 export function calculateCrudeLevels(
     direction: BreakoutDirection,
     entryPrice: number,
-    referenceRange: number,
-    stopLossMultiplier: number,
+    reference: { high: number; low: number; range: number },
     targetMultiplier: number
 ): { stopLoss: number; target: number } {
-    if (![entryPrice, referenceRange, stopLossMultiplier, targetMultiplier].every(Number.isFinite)
-        || entryPrice <= 0 || referenceRange <= 0 || stopLossMultiplier <= 0 || targetMultiplier <= 0) {
-        throw new Error('Entry price, reference range, and risk multipliers must be positive finite numbers');
+    if (![entryPrice, reference.high, reference.low, reference.range, targetMultiplier].every(Number.isFinite)
+        || entryPrice <= 0 || reference.low <= 0 || reference.high <= reference.low
+        || reference.range <= 0 || targetMultiplier <= 0) {
+        throw new Error('Entry price, reference candle, and target multiplier must be positive finite numbers');
     }
-    const stopDistance = referenceRange * stopLossMultiplier;
-    const targetDistance = referenceRange * targetMultiplier;
     return direction === 'BUY'
-        ? { stopLoss: entryPrice - stopDistance, target: entryPrice + targetDistance }
-        : { stopLoss: entryPrice + stopDistance, target: entryPrice - targetDistance };
+        ? { stopLoss: reference.low, target: entryPrice + reference.range * targetMultiplier }
+        : { stopLoss: reference.high, target: entryPrice - reference.range * targetMultiplier };
 }
 
-export function calculateEstimatedRisk(referenceRange: number, lotSize: number, lots: number): number {
-    if (![referenceRange, lotSize, lots].every(Number.isFinite)
-        || referenceRange <= 0 || lotSize <= 0 || lots <= 0) {
-        throw new Error('Reference range, lot size, and lots must be positive finite numbers');
+export function calculateEstimatedRisk(stopDistance: number, lotSize: number, lots: number): number {
+    if (![stopDistance, lotSize, lots].every(Number.isFinite)
+        || stopDistance <= 0 || lotSize <= 0 || lots <= 0) {
+        throw new Error('Stop distance, lot size, and lots must be positive finite numbers');
     }
-    return referenceRange * lotSize * lots;
+    return stopDistance * lotSize * lots;
+}
+
+export function calculateCrudeTrailingLevels(
+    direction: BreakoutDirection,
+    entryPrice: number,
+    initialStopLoss: number,
+    currentStopLoss: number,
+    currentTarget: number,
+    highestSinceEntry: number,
+    lowestSinceEntry: number,
+    atr: number | null,
+    trailingActive: boolean,
+    breakevenOffset: number,
+    atrMultiplier = 2
+): { stopLoss: number; target: number; trailingActive: boolean } {
+    if (![entryPrice, initialStopLoss, currentStopLoss, currentTarget, highestSinceEntry, lowestSinceEntry,
+        breakevenOffset, atrMultiplier].every(Number.isFinite)
+        || entryPrice <= 0 || initialStopLoss <= 0 || currentStopLoss <= 0 || currentTarget <= 0
+        || highestSinceEntry <= 0 || lowestSinceEntry <= 0 || breakevenOffset < 0 || atrMultiplier <= 0
+        || (atr !== null && (!Number.isFinite(atr) || atr <= 0))) {
+        throw new Error('Crude trailing levels require positive finite prices and valid ATR settings');
+    }
+
+    const initialRisk = direction === 'BUY'
+        ? entryPrice - initialStopLoss
+        : initialStopLoss - entryPrice;
+    if (initialRisk <= 0) throw new Error('Initial stop must remain on the loss side of the entry');
+
+    const reachedActivation = direction === 'BUY'
+        ? highestSinceEntry >= entryPrice + initialRisk
+        : lowestSinceEntry <= entryPrice - initialRisk;
+    const isActive = trailingActive || reachedActivation;
+    if (!isActive) return { stopLoss: currentStopLoss, target: currentTarget, trailingActive: false };
+
+    const breakevenStop = direction === 'BUY'
+        ? entryPrice + breakevenOffset
+        : entryPrice - breakevenOffset;
+    const atrStop = atr === null ? breakevenStop
+        : direction === 'BUY'
+            ? highestSinceEntry - atr * atrMultiplier
+            : lowestSinceEntry + atr * atrMultiplier;
+    const stopLoss = direction === 'BUY'
+        ? Math.max(currentStopLoss, breakevenStop, atrStop)
+        : Math.min(currentStopLoss, breakevenStop, atrStop);
+    return { stopLoss, target: currentTarget, trailingActive: true };
 }
 
 export function offsetCrudeLimitPrice(
@@ -244,11 +370,13 @@ export function isSquareOffTime(nowMinutes: number, squareOffTime: string): bool
 }
 
 export function canInitiateCrudeTrade(
-    tradeInitiated: boolean,
-    dayStatus: string,
-    maximumTradesPerDay: number
+    direction: BreakoutDirection,
+    buyTradeInitiated: boolean,
+    sellTradeInitiated: boolean,
+    dayStatus: string
 ): boolean {
-    return !tradeInitiated && dayStatus === 'READY' && maximumTradesPerDay === 1;
+    if (dayStatus !== 'READY') return false;
+    return direction === 'BUY' ? !buyTradeInitiated : !sellTradeInitiated;
 }
 
 export function classifyCrudeEntryFill(

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { socketService } from './socket.service';
 import { shoonya } from './shoonya.service';
 import { db } from './supabase.service';
@@ -5,9 +6,12 @@ import { summarizeTradeBookFills, type TradeBookFill } from './tradebook.reconci
 import {
     calculateCrudeLevels,
     calculateCrudePnl,
+    calculateCrudeAtr,
+    calculateCrudeTrailingLevels,
     calculateEstimatedRisk,
     calculateReferenceCandle,
     calculateReferencePreview,
+    getCompletedCrudeFiveMinuteCandles,
     canInitiateCrudeTrade,
     classifyCrudeEntryFill,
     getBreakoutDirection,
@@ -19,6 +23,7 @@ import {
     roundCrudePriceToTick,
     selectCrudeContract,
     type BreakoutDirection,
+    type CrudeCandle,
     type CrudeContract,
     type CrudeInstrument
 } from './crude.oil.breakout.strategy';
@@ -42,12 +47,10 @@ export interface CrudeBreakoutConfig {
     REFERENCE_START_TIME: string;
     REFERENCE_END_TIME: string;
     TARGET_MULTIPLIER: number;
-    STOP_LOSS_MULTIPLIER: number;
     MAX_TRADES_PER_DAY: number;
     SESSION_OPEN_TIME: string;
     SESSION_CLOSE_TIME: string;
     SQUARE_OFF_TIME: string;
-    MAX_RISK_INR: number;
     SESSION_OVERRIDES: Record<string, SessionOverride>;
     PAPER_AUTO_ARM_INITIALIZED: boolean;
 }
@@ -69,10 +72,48 @@ interface CrudeOrder {
     lastModifyAt?: number;
 }
 
+interface CrudeLevelSnapshot {
+    at: string;
+    reason: string;
+    stopLoss: number;
+    target: number;
+}
+
+interface CrudeTradeRecord {
+    tradeId: string;
+    direction: BreakoutDirection;
+    status: DayStatus;
+    mode: ExecutionMode;
+    instrument: CrudeInstrument;
+    symbol: string;
+    triggerPrice: number;
+    estimatedRisk: number;
+    requestedQuantity: number;
+    entryPrice: number;
+    stopLoss: number;
+    target: number;
+    initialStopLoss: number;
+    initialTarget: number;
+    entryTime: string;
+    levelHistory: CrudeLevelSnapshot[];
+    exitPrice: number;
+    exitReason: string;
+    realizedPnl: number;
+    unrealizedPnl: number;
+    createdAt: string;
+    completedAt: string | null;
+    error: string | null;
+}
+
 interface CrudeDay {
     tradeDate: string;
     status: DayStatus;
     tradeInitiated: boolean;
+    buyTradeInitiated: boolean;
+    sellTradeInitiated: boolean;
+    currentTradeId: string | null;
+    entryClaimToken: string | null;
+    trades: CrudeTradeRecord[];
     mode: ExecutionMode;
     instrument: CrudeInstrument;
     contract: {
@@ -89,6 +130,7 @@ interface CrudeDay {
     estimatedRisk: number;
     requiredMargin: number;
     availableMargin: number;
+    marginError: string | null;
     requestedQuantity: number;
     openedQuantity: number;
     exitedQuantity: number;
@@ -96,6 +138,16 @@ interface CrudeDay {
     entryPrice: number;
     stopLoss: number;
     target: number;
+    initialStopLoss: number;
+    initialTarget: number;
+    entryTime: string;
+    trailingActive: boolean;
+    trailingActivatedAt: number;
+    trailingHigh: number;
+    trailingLow: number;
+    lastTrailingCandleEpoch: number;
+    protectiveOrdersNeedUpdate: boolean;
+    levelHistory: CrudeLevelSnapshot[];
     currentPrice: number;
     lastPriceAt: string;
     priceSource: 'WEBSOCKET' | 'REST' | null;
@@ -132,12 +184,10 @@ const DEFAULT_CONFIG: CrudeBreakoutConfig = {
     REFERENCE_START_TIME: '17:00',
     REFERENCE_END_TIME: '18:00',
     TARGET_MULTIPLIER: 2,
-    STOP_LOSS_MULTIPLIER: 1,
-    MAX_TRADES_PER_DAY: 1,
+    MAX_TRADES_PER_DAY: 2,
     SESSION_OPEN_TIME: '09:15',
     SESSION_CLOSE_TIME: '23:30',
     SQUARE_OFF_TIME: '23:30',
-    MAX_RISK_INR: 5000,
     SESSION_OVERRIDES: {},
     PAPER_AUTO_ARM_INITIALIZED: true
 };
@@ -148,6 +198,11 @@ const BROKER_SYNC_INTERVAL_MS = 10_000;
 const CONTRACT_RETRY_INTERVAL_MS = 30_000;
 const REFERENCE_PREVIEW_INTERVAL_MS = 30_000;
 const REFERENCE_RETRY_INTERVAL_MS = 30_000;
+const CRUDE_MARGIN_REFRESH_INTERVAL_MS = 30_000;
+const CRUDE_TRAILING_REFRESH_INTERVAL_MS = 30_000;
+const CRUDE_TRAILING_BREAKEVEN_OFFSET = 2;
+const CRUDE_TRAILING_ATR_PERIOD = 14;
+const CRUDE_TRAILING_ATR_MULTIPLIER = 2;
 const CRUDE_ENTRY_PRICE_OFFSET = 1;
 const CRUDE_STOP_LIMIT_OFFSET = 1;
 
@@ -203,6 +258,11 @@ function createEmptyDay(date: string, config: CrudeBreakoutConfig): CrudeDay {
         tradeDate: date,
         status: 'WAITING_FOR_REFERENCE',
         tradeInitiated: false,
+        buyTradeInitiated: false,
+        sellTradeInitiated: false,
+        currentTradeId: null,
+        entryClaimToken: null,
+        trades: [],
         mode: config.MODE,
         instrument: config.INSTRUMENT,
         contract: null,
@@ -214,6 +274,7 @@ function createEmptyDay(date: string, config: CrudeBreakoutConfig): CrudeDay {
         estimatedRisk: 0,
         requiredMargin: 0,
         availableMargin: 0,
+        marginError: null,
         requestedQuantity: 0,
         openedQuantity: 0,
         exitedQuantity: 0,
@@ -221,6 +282,16 @@ function createEmptyDay(date: string, config: CrudeBreakoutConfig): CrudeDay {
         entryPrice: 0,
         stopLoss: 0,
         target: 0,
+        initialStopLoss: 0,
+        initialTarget: 0,
+        entryTime: '',
+        trailingActive: false,
+        trailingActivatedAt: 0,
+        trailingHigh: 0,
+        trailingLow: 0,
+        lastTrailingCandleEpoch: 0,
+        protectiveOrdersNeedUpdate: false,
+        levelHistory: [],
         currentPrice: 0,
         lastPriceAt: '',
         priceSource: null,
@@ -236,6 +307,73 @@ function createEmptyDay(date: string, config: CrudeBreakoutConfig): CrudeDay {
         createdAt: new Date().toISOString(),
         completedAt: null,
         error: null
+    };
+}
+
+function restoreCrudeDay(
+    data: CrudeDay,
+    tradeDate: string,
+    status: DayStatus,
+    tradeInitiated: boolean,
+    buyTradeInitiated: boolean,
+    sellTradeInitiated: boolean
+): CrudeDay {
+    const initialStopLoss = isPositiveNumber(data.initialStopLoss) ? data.initialStopLoss : data.stopLoss || 0;
+    const initialTarget = isPositiveNumber(data.initialTarget) ? data.initialTarget : data.target || 0;
+    const entryTime = data.entryTime || (data.entryPrice > 0 ? new Date().toISOString() : '');
+    const levelHistory = Array.isArray(data.levelHistory) ? data.levelHistory : [];
+    if (levelHistory.length === 0 && initialStopLoss > 0 && initialTarget > 0) {
+        levelHistory.push({
+            at: entryTime || data.createdAt || new Date().toISOString(),
+            reason: 'Initial levels (restored)',
+            stopLoss: initialStopLoss,
+            target: initialTarget
+        });
+    }
+
+    const trades = Array.isArray(data.trades) ? data.trades : [];
+    const legacyDirection = data.direction;
+    const legacyTradeDirectionUnknown = tradeInitiated && !legacyDirection && trades.length === 0;
+    const restoredBuyInitiated = buyTradeInitiated
+        || data.buyTradeInitiated === true
+        || legacyDirection === 'BUY'
+        || trades.some(trade => trade.direction === 'BUY')
+        || legacyTradeDirectionUnknown;
+    const restoredSellInitiated = sellTradeInitiated
+        || data.sellTradeInitiated === true
+        || legacyDirection === 'SELL'
+        || trades.some(trade => trade.direction === 'SELL')
+        || legacyTradeDirectionUnknown;
+
+    return {
+        ...data,
+        tradeDate,
+        status,
+        tradeInitiated,
+        buyTradeInitiated: restoredBuyInitiated,
+        sellTradeInitiated: restoredSellInitiated,
+        currentTradeId: data.currentTradeId || (
+            tradeInitiated && ['ENTERING', 'ACTIVE', 'EXITING'].includes(status) && legacyDirection
+                ? `${tradeDate}-${legacyDirection}`
+                : null
+        ),
+        entryClaimToken: data.entryClaimToken || null,
+        trades,
+        marginError: data.marginError || null,
+        initialStopLoss,
+        initialTarget,
+        entryTime,
+        trailingActive: data.trailingActive === true,
+        trailingActivatedAt: Number.isFinite(data.trailingActivatedAt) ? data.trailingActivatedAt : 0,
+        trailingHigh: isPositiveNumber(data.trailingHigh) ? data.trailingHigh : data.entryPrice || 0,
+        trailingLow: isPositiveNumber(data.trailingLow) ? data.trailingLow : data.entryPrice || 0,
+        lastTrailingCandleEpoch: Number.isFinite(data.lastTrailingCandleEpoch) ? data.lastTrailingCandleEpoch : 0,
+        protectiveOrdersNeedUpdate: data.protectiveOrdersNeedUpdate === true,
+        levelHistory,
+        exitOrders: Array.isArray(data.exitOrders) ? data.exitOrders : [],
+        liveOrderIds: Array.isArray(data.liveOrderIds)
+            ? data.liveOrderIds
+            : Array.isArray(data.bracketOrderIds) ? data.bracketOrderIds : []
     };
 }
 
@@ -260,6 +398,9 @@ class CrudeOilBreakoutEngine {
     private lastContractAttemptAt = 0;
     private lastReferencePreviewAt = 0;
     private lastReferenceAttemptAt = 0;
+    private lastMarginRefreshAt = 0;
+    private lastTrailingRefreshAt = 0;
+    private lastBreakevenAttemptAt = 0;
     private lastPersistAt = 0;
     private lastLoggedError = '';
     private loggedEvents = new Set<string>();
@@ -290,16 +431,14 @@ class CrudeOilBreakoutEngine {
             const active = await db.getActiveCrudeBreakoutDay();
             if (active) {
                 const activeData = active.data as CrudeDay;
-                this.state.day = {
-                    ...activeData,
-                    tradeDate: active.trade_date,
-                    status: active.status as DayStatus,
-                    tradeInitiated: active.trade_initiated,
-                    exitOrders: Array.isArray(activeData.exitOrders) ? activeData.exitOrders : [],
-                    liveOrderIds: Array.isArray(activeData.liveOrderIds)
-                        ? activeData.liveOrderIds
-                        : Array.isArray(activeData.bracketOrderIds) ? activeData.bracketOrderIds : []
-                };
+                this.state.day = restoreCrudeDay(
+                    activeData,
+                    active.trade_date,
+                    active.status as DayStatus,
+                    active.trade_initiated,
+                    active.buy_trade_initiated,
+                    active.sell_trade_initiated
+                );
                 this.state.status = active.status;
                 this.lastBreakoutPrice = null;
                 if (this.state.day.contract) this.subscribeContract(this.state.day.contract.token);
@@ -331,7 +470,18 @@ class CrudeOilBreakoutEngine {
 
     async getHistory() {
         const rows = await db.getCrudeBreakoutDays(100);
-        return rows.filter((row: any) => row.trade_initiated || row.data?.reference);
+        return rows
+            .filter((row: any) => row.trade_initiated || row.data?.reference)
+            .flatMap((row: any) => {
+                const trades = Array.isArray(row.data?.trades) ? row.data.trades : [];
+                if (trades.length === 0) return [row];
+                return trades.map((trade: CrudeTradeRecord) => ({
+                    ...row,
+                    status: trade.status,
+                    trade_initiated: true,
+                    data: { ...row.data, ...trade, tradeInitiated: true }
+                }));
+            });
     }
 
     async updateConfig(input: Partial<CrudeBreakoutConfig>): Promise<CrudeEngineState> {
@@ -407,10 +557,11 @@ class CrudeOilBreakoutEngine {
             throw new Error('INSTRUMENT must be CRUDEOIL or CRUDEOILM');
         }
         if (!Number.isInteger(config.LOTS) || config.LOTS < 1) throw new Error('LOTS must be a positive whole number');
-        if (config.MAX_TRADES_PER_DAY !== 1) throw new Error('MAX_TRADES_PER_DAY must remain 1 for this strategy');
-        if (![config.TARGET_MULTIPLIER, config.STOP_LOSS_MULTIPLIER, config.MAX_RISK_INR]
-            .every(value => Number.isFinite(value) && value > 0)) {
-            throw new Error('Target multiplier, stop-loss multiplier, and maximum risk must be positive');
+        if (![1, 2].includes(config.MAX_TRADES_PER_DAY)) {
+            throw new Error('MAX_TRADES_PER_DAY must be 2 for one BUY and one SELL trade');
+        }
+        if (!Number.isFinite(config.TARGET_MULTIPLIER) || config.TARGET_MULTIPLIER <= 0) {
+            throw new Error('Target multiplier must be a positive finite number');
         }
         for (const [name, time] of Object.entries({
             ENTRY_START_TIME: config.ENTRY_START_TIME,
@@ -456,7 +607,14 @@ class CrudeOilBreakoutEngine {
                 throw new Error(`MCX session override ${date} does not leave a valid 17:00 candle and square-off window`);
             }
         }
-        return { ...config };
+        const normalizedConfig = { ...config } as CrudeBreakoutConfig & {
+            MAX_RISK_INR?: number;
+            STOP_LOSS_MULTIPLIER?: number;
+        };
+        delete normalizedConfig.MAX_RISK_INR;
+        delete normalizedConfig.STOP_LOSS_MULTIPLIER;
+        normalizedConfig.MAX_TRADES_PER_DAY = 2;
+        return normalizedConfig;
     }
 
     private getSession(date: string): SessionOverride & { isTradingDay: boolean } {
@@ -549,15 +707,19 @@ class CrudeOilBreakoutEngine {
         }
         this.state.updatedAt = day.lastPriceAt;
 
-        if (day.status === 'ACTIVE' && day.mode === 'VIRTUAL' && day.openQuantity > 0) {
-            const reason = this.getVirtualExitReason(day, ltp);
-            if (reason) {
-                void this.requestExit(day, reason)
+        if (day.status === 'ACTIVE' && day.openQuantity > 0) {
+            const exitReason = this.getExitLevelReason(day, ltp);
+            if (day.mode === 'VIRTUAL' && exitReason) {
+                void this.requestExit(day, exitReason)
                     .catch(error => this.handleBackgroundError('Virtual exit failed', error));
-            } else {
-                this.updatePnl(day);
+            } else if (!exitReason) {
+                const activated = await this.activateCrudeBreakeven(day, ltp);
+                if (day.mode === 'LIVE' && (activated || day.protectiveOrdersNeedUpdate)) {
+                    void this.tick();
+                }
+                if (day.mode === 'VIRTUAL') this.updatePnl(day);
             }
-        } else if (this.state.enabled && !day.tradeInitiated && day.reference
+        } else if (this.state.enabled && day.reference
             && day.status === 'READY' && getIstMinutes(new Date()) >= timeToMinutes(this.state.config.ENTRY_START_TIME)) {
             const previous = this.lastBreakoutPrice;
             this.lastBreakoutPrice = ltp;
@@ -570,11 +732,20 @@ class CrudeOilBreakoutEngine {
             } else {
                 const direction = getBreakoutDirection(previous, ltp, day.reference.high, day.reference.low);
                 if (direction) {
-                    day.breakoutStatus = `${direction} breakout detected`;
-                    day.triggerPrice = ltp;
-                    this.emitState();
-                    void this.initiateTrade(day, direction, ltp)
-                        .catch(error => this.handleBackgroundError('Entry processing failed', error));
+                    if (canInitiateCrudeTrade(
+                        direction,
+                        day.buyTradeInitiated,
+                        day.sellTradeInitiated,
+                        day.status
+                    )) {
+                        day.breakoutStatus = `${direction} breakout detected`;
+                        day.triggerPrice = ltp;
+                        this.emitState();
+                        void this.initiateTrade(day, direction, ltp)
+                            .catch(error => this.handleBackgroundError('Entry processing failed', error));
+                    } else {
+                        day.breakoutStatus = `${direction} trade already used today; waiting for the opposite breakout`;
+                    }
                 } else if (ltp <= day.reference.high && ltp >= day.reference.low) {
                     day.breakoutStatus = 'Price is inside the reference range';
                 }
@@ -613,8 +784,27 @@ class CrudeOilBreakoutEngine {
 
             if (this.state.day && ['ENTERING', 'ACTIVE', 'EXITING'].includes(this.state.day.status)) {
                 if (this.state.day.mode === 'LIVE') await this.reconcileLiveDay(this.state.day);
+                await this.refreshCrudeMargin(this.state.day);
                 if (this.state.day.status === 'ACTIVE') {
                     await this.refreshActivePrice(this.state.day);
+                    if (this.state.day.status === 'ACTIVE') {
+                        const exitReason = this.getExitLevelReason(this.state.day, this.state.day.currentPrice);
+                        if (!exitReason) {
+                            const activated = await this.activateCrudeBreakeven(
+                                this.state.day,
+                                this.state.day.currentPrice
+                            );
+                            if (this.state.day.mode === 'LIVE'
+                                && (activated || this.state.day.protectiveOrdersNeedUpdate)) {
+                                await this.ensureProtectiveOrders(this.state.day);
+                            }
+                        }
+                    }
+                    if (this.state.day.mode === 'VIRTUAL') {
+                        await this.updateCrudeTrailing(this.state.day);
+                        const exitReason = this.getExitLevelReason(this.state.day, this.state.day.currentPrice);
+                        if (exitReason) await this.requestExit(this.state.day, exitReason);
+                    }
                     await this.maybeSquareOff(this.state.day, nowMinutes);
                 } else if (this.state.day.status === 'EXITING') {
                     await this.processExit(this.state.day);
@@ -637,7 +827,16 @@ class CrudeOilBreakoutEngine {
             }
             await this.ensureDay(tradeDate);
             const day = this.state.day!;
+            if (day.status === 'COMPLETE' && day.currentTradeId) {
+                await this.finalizeCompletedTrade(day);
+                return;
+            }
+            if (day.status === 'REJECTED' && day.currentTradeId) {
+                await this.finishRejectedTrade(day);
+                return;
+            }
             if (!await this.ensureMarketContract(day)) return;
+            await this.refreshCrudeMargin(day);
             if (nowMinutes >= 17 * 60 && nowMinutes < 18 * 60) {
                 day.breakoutStatus = 'Building 17:00–18:00 IST reference; MCX price feed is active';
                 await this.refreshReferencePreview(day);
@@ -651,16 +850,18 @@ class CrudeOilBreakoutEngine {
                 this.state.status = 'DISABLED';
                 return;
             }
-            if (day.tradeInitiated || ['NO_TRADE', 'REJECTED', 'FAILED', 'COMPLETE'].includes(day.status)) {
+            if (['NO_TRADE', 'REJECTED', 'FAILED', 'COMPLETE'].includes(day.status)) {
                 this.state.status = day.status;
                 return;
             }
             const squareOffTime = session.squareOffTime || this.state.config.SQUARE_OFF_TIME;
             if (isSquareOffTime(nowMinutes, squareOffTime)) {
-                day.status = 'NO_TRADE';
-                day.breakoutStatus = 'No valid breakout before square-off';
-                await this.persistDay('NO_TRADE');
-                this.state.status = 'NO_TRADE';
+                day.status = day.tradeInitiated ? 'COMPLETE' : 'NO_TRADE';
+                day.breakoutStatus = day.tradeInitiated
+                    ? 'Square-off reached; no further directional entry is available'
+                    : 'No valid breakout before square-off';
+                await this.persistDay(day.status);
+                this.state.status = day.status;
                 return;
             }
 
@@ -708,16 +909,14 @@ class CrudeOilBreakoutEngine {
         const existing = await db.getCrudeBreakoutDay(tradeDate);
         if (existing) {
             const existingData = existing.data as CrudeDay;
-            this.state.day = {
-                ...existingData,
-                tradeDate: existing.trade_date,
-                status: existing.status as DayStatus,
-                tradeInitiated: existing.trade_initiated,
-                exitOrders: Array.isArray(existingData.exitOrders) ? existingData.exitOrders : [],
-                liveOrderIds: Array.isArray(existingData.liveOrderIds)
-                    ? existingData.liveOrderIds
-                    : Array.isArray(existingData.bracketOrderIds) ? existingData.bracketOrderIds : []
-            };
+            this.state.day = restoreCrudeDay(
+                existingData,
+                existing.trade_date,
+                existing.status as DayStatus,
+                existing.trade_initiated,
+                existing.buy_trade_initiated,
+                existing.sell_trade_initiated
+            );
         } else {
             const initial = createEmptyDay(tradeDate, this.state.config);
             const created = await db.createCrudeBreakoutDay(tradeDate, initial.status, initial);
@@ -727,16 +926,14 @@ class CrudeOilBreakoutEngine {
                 const raced = await db.getCrudeBreakoutDay(tradeDate);
                 if (!raced) throw new Error(`Could not load Crude trading record for ${tradeDate}`);
                 const racedData = raced.data as CrudeDay;
-                this.state.day = {
-                    ...racedData,
-                    tradeDate: raced.trade_date,
-                    status: raced.status as DayStatus,
-                    tradeInitiated: raced.trade_initiated,
-                    exitOrders: Array.isArray(racedData.exitOrders) ? racedData.exitOrders : [],
-                    liveOrderIds: Array.isArray(racedData.liveOrderIds)
-                        ? racedData.liveOrderIds
-                        : Array.isArray(racedData.bracketOrderIds) ? racedData.bracketOrderIds : []
-                };
+                this.state.day = restoreCrudeDay(
+                    racedData,
+                    raced.trade_date,
+                    raced.status as DayStatus,
+                    raced.trade_initiated,
+                    raced.buy_trade_initiated,
+                    raced.sell_trade_initiated
+                );
             }
         }
         this.lastBreakoutPrice = null;
@@ -883,10 +1080,20 @@ class CrudeOilBreakoutEngine {
 
     private async initiateTrade(day: CrudeDay, direction: BreakoutDirection, triggerPrice: number): Promise<void> {
         if (this.isEntering
-            || !canInitiateCrudeTrade(day.tradeInitiated, day.status, this.state.config.MAX_TRADES_PER_DAY)
+            || !canInitiateCrudeTrade(
+                direction,
+                day.buyTradeInitiated,
+                day.sellTradeInitiated,
+                day.status
+            )
             || !day.contract
             || !day.reference) return;
         this.isEntering = true;
+        let claimed = false;
+        let claimAttempted = false;
+        const previousTradeInitiated = day.tradeInitiated;
+        const previousBuyTradeInitiated = day.buyTradeInitiated;
+        const previousSellTradeInitiated = day.sellTradeInitiated;
         try {
             const now = new Date();
             const session = this.getSession(day.tradeDate);
@@ -900,27 +1107,58 @@ class CrudeOilBreakoutEngine {
             }
 
             const quantity = day.contract.lotSize * this.state.config.LOTS;
+            const stopLoss = direction === 'BUY' ? day.reference.low : day.reference.high;
             const risk = calculateEstimatedRisk(
-                day.reference.range * this.state.config.STOP_LOSS_MULTIPLIER,
+                Math.abs(triggerPrice - stopLoss),
                 day.contract.lotSize,
                 this.state.config.LOTS
             );
+
             day.mode = this.state.config.MODE;
             day.instrument = this.state.config.INSTRUMENT;
             day.direction = direction;
+            day.currentTradeId = `${day.tradeDate}-${direction}`;
+            day.entryClaimToken = randomUUID();
             day.triggerPrice = triggerPrice;
             day.requestedQuantity = quantity;
             day.estimatedRisk = risk;
+            day.requiredMargin = 0;
+            day.availableMargin = 0;
+            day.marginError = null;
             day.openedQuantity = 0;
             day.exitedQuantity = 0;
             day.openQuantity = 0;
             day.entryPrice = 0;
             day.stopLoss = 0;
             day.target = 0;
+            day.initialStopLoss = 0;
+            day.initialTarget = 0;
+            day.entryTime = '';
+            day.trailingActive = false;
+            day.trailingActivatedAt = 0;
+            day.trailingHigh = 0;
+            day.trailingLow = 0;
+            day.lastTrailingCandleEpoch = 0;
+            day.protectiveOrdersNeedUpdate = false;
+            day.levelHistory = [];
+            day.exitOrders = [];
+            day.liveOrderIds = [];
+            day.exitRequested = false;
+            day.exitOrderId = null;
+            day.exitPrice = 0;
             day.exitReason = '';
+            day.realizedPnl = 0;
+            day.unrealizedPnl = 0;
+            day.completedAt = null;
             day.error = null;
+            day.createdAt = now.toISOString();
+            day.tradeInitiated = true;
+            day.buyTradeInitiated = day.buyTradeInitiated || direction === 'BUY';
+            day.sellTradeInitiated = day.sellTradeInitiated || direction === 'SELL';
+            day.status = 'ENTERING';
+            day.breakoutStatus = `${direction} breakout entry in progress`;
             day.entryOrder = {
-                tag: `C5PM${day.tradeDate.replace(/-/g, '')}`,
+                tag: `C5PM${day.tradeDate.replace(/-/g, '')}${direction === 'BUY' ? 'B' : 'S'}`,
                 role: 'ENTRY',
                 status: 'INTENT',
                 quantity,
@@ -928,30 +1166,52 @@ class CrudeOilBreakoutEngine {
                 averagePrice: 0
             };
 
-            const claim = await db.claimCrudeBreakoutTrade(day.tradeDate, 'ENTERING', {
-                ...day,
-                tradeInitiated: true
-            });
+            this.syncCurrentTrade(day);
+            claimAttempted = true;
+            let claim;
+            try {
+                claim = await db.claimCrudeBreakoutTrade(day.tradeDate, direction, 'ENTERING', day);
+            } catch (claimError) {
+                const current = await db.getCrudeBreakoutDay(day.tradeDate);
+                if (current?.data?.entryClaimToken === day.entryClaimToken
+                    && current.status === 'ENTERING') {
+                    claim = current;
+                } else if (current) {
+                    this.state.day = restoreCrudeDay(
+                        current.data as CrudeDay,
+                        current.trade_date,
+                        current.status as DayStatus,
+                        current.trade_initiated,
+                        current.buy_trade_initiated,
+                        current.sell_trade_initiated
+                    );
+                    this.state.status = current.status;
+                    this.state.lastError = claimError instanceof Error ? claimError.message : String(claimError);
+                    return;
+                } else {
+                    throw claimError;
+                }
+            }
             if (!claim) {
-                day.tradeInitiated = true;
-                day.status = 'ENTERING';
-                this.state.lastError = 'Another strategy process already claimed today’s Crude entry; no order was sent here.';
+                const current = await db.getCrudeBreakoutDay(day.tradeDate);
+                if (current) {
+                    this.state.day = restoreCrudeDay(
+                        current.data as CrudeDay,
+                        current.trade_date,
+                        current.status as DayStatus,
+                        current.trade_initiated,
+                        current.buy_trade_initiated,
+                        current.sell_trade_initiated
+                    );
+                }
+                this.state.lastError = `The ${direction} Crude entry is already used or another position is active; no order was sent here.`;
                 return;
             }
-            day.tradeInitiated = true;
-            day.status = 'ENTERING';
+            claimed = true;
             this.state.status = 'ENTERING';
             this.state.day = day;
             await this.log(day.tradeDate, 'info',
                 `${direction} breakout at ${triggerPrice}; estimated stop risk ₹${risk.toFixed(2)} for ${quantity} units`);
-
-            if (risk > this.state.config.MAX_RISK_INR) {
-                day.status = 'REJECTED';
-                day.error = `Estimated risk ₹${risk.toFixed(2)} exceeds configured cap ₹${this.state.config.MAX_RISK_INR.toFixed(2)}`;
-                await this.persistDay('REJECTED');
-                await this.log(day.tradeDate, 'error', day.error);
-                return;
-            }
 
             if (day.mode === 'LIVE') {
                 await this.checkLivePreconditions(day);
@@ -974,12 +1234,105 @@ class CrudeOilBreakoutEngine {
             const message = error instanceof Error ? error.message : String(error);
             day.error = message;
             day.status = 'REJECTED';
-            day.tradeInitiated = true;
             this.state.lastError = message;
-            await this.persistDay('REJECTED');
-            await this.log(day.tradeDate, 'error', `Entry rejected; no further trade will be attempted today: ${message}`);
+            if (claimed) {
+                const entryStatus = day.entryOrder?.status;
+                const entryMayBeLive = entryStatus === 'UNKNOWN'
+                    || entryStatus === 'ACCEPTED'
+                    || entryStatus === 'COMPLETE'
+                    || Boolean(day.entryOrder?.orderId)
+                    || (day.entryOrder?.filledQuantity || 0) > 0;
+                if (entryMayBeLive) {
+                    day.status = day.openQuantity > 0 ? 'ACTIVE' : 'ENTERING';
+                    await this.persistDay(day.status);
+                } else {
+                    await this.finishRejectedTrade(day);
+                }
+            } else if (claimAttempted) {
+                day.status = 'ENTERING';
+                day.error = message;
+                this.state.lastError = `Crude entry claim is uncertain; no order was sent, and the shared day record was left untouched: ${message}`;
+                await this.log(day.tradeDate, 'error', this.state.lastError);
+            } else {
+                day.currentTradeId = null;
+                day.entryClaimToken = null;
+                day.tradeInitiated = previousTradeInitiated;
+                day.buyTradeInitiated = previousBuyTradeInitiated;
+                day.sellTradeInitiated = previousSellTradeInitiated;
+                day.status = 'READY';
+                await this.persistDay('READY');
+            }
+            await this.log(day.tradeDate, 'error', `Crude ${direction} entry rejected: ${message}`);
         } finally {
             this.isEntering = false;
+        }
+    }
+
+    private hasUnusedDirection(day: CrudeDay): boolean {
+        return !day.buyTradeInitiated || !day.sellTradeInitiated;
+    }
+
+    private async finishRejectedTrade(day: CrudeDay): Promise<void> {
+        if (!day.currentTradeId) {
+            await this.persistDay(day.status);
+            return;
+        }
+
+        await this.persistDay('REJECTED');
+        day.currentTradeId = null;
+        day.entryClaimToken = null;
+        if (this.hasUnusedDirection(day)) {
+            day.status = 'READY';
+            day.breakoutStatus = 'Entry rejected; waiting for a fresh opposite breakout';
+            this.lastBreakoutPrice = day.currentPrice;
+        } else {
+            day.status = 'REJECTED';
+        }
+        await this.persistDay(day.status);
+    }
+
+    private async finalizeCompletedTrade(day: CrudeDay): Promise<void> {
+        if (!day.currentTradeId || !day.direction || !day.contract) {
+            throw new Error('Cannot finalize Crude analytics without a trade id, direction, and contract');
+        }
+        if (!isPositiveNumber(day.entryPrice) || !isPositiveNumber(day.exitPrice)
+            || day.exitedQuantity <= 0 || !day.entryTime) {
+            throw new Error(`Crude ${day.direction} trade is missing its entry or exit fill details`);
+        }
+
+        const tradeId = day.currentTradeId;
+        day.completedAt = day.completedAt || new Date().toISOString();
+        await this.persistDay('COMPLETE');
+        await db.saveCrudeBreakoutTradeAnalytics({
+            tradeId,
+            mode: day.mode,
+            instrument: day.instrument,
+            symbol: day.contract.symbol,
+            direction: day.direction,
+            entryPrice: day.entryPrice,
+            exitPrice: day.exitPrice,
+            quantity: day.exitedQuantity,
+            pnl: day.realizedPnl,
+            entryTime: day.entryTime,
+            exitTime: day.completedAt,
+            exitReason: day.exitReason || this.inferExitReason(day, day.exitPrice)
+        });
+
+        day.currentTradeId = null;
+        day.entryClaimToken = null;
+        if (this.hasUnusedDirection(day)) {
+            day.status = 'READY';
+            day.breakoutStatus = 'Trade complete; waiting for a fresh opposite breakout';
+            this.lastBreakoutPrice = day.currentPrice;
+        } else {
+            day.status = 'COMPLETE';
+        }
+        try {
+            await this.persistDay(day.status);
+        } catch (error) {
+            day.currentTradeId = tradeId;
+            day.status = 'COMPLETE';
+            throw error;
         }
     }
 
@@ -1036,6 +1389,70 @@ class CrudeOilBreakoutEngine {
             `Live margin check: required ₹${required.toFixed(2)}, available ₹${available.toFixed(2)}`);
         if (available < required) {
             throw new Error(`Insufficient margin: required ₹${required.toFixed(2)}, available ₹${available.toFixed(2)}`);
+        }
+    }
+
+    private async refreshCrudeMargin(day: CrudeDay): Promise<void> {
+        const now = Date.now();
+        if (!day.contract || now - this.lastMarginRefreshAt < CRUDE_MARGIN_REFRESH_INTERVAL_MS) return;
+        this.lastMarginRefreshAt = now;
+
+        const setMarginError = async (message: string): Promise<void> => {
+            const changed = day.marginError !== message;
+            day.marginError = message;
+            await this.logOnce(`${day.tradeDate}-margin-refresh`, day.tradeDate, 'warning', message);
+            if (changed) await this.persistDay(day.status);
+        };
+
+        if (!isPositiveNumber(day.currentPrice)) {
+            await setMarginError('Crude margin unavailable: no valid contract price is available');
+            return;
+        }
+
+        const quantity = day.requestedQuantity || day.contract.lotSize * this.state.config.LOTS;
+        const order = {
+            exch: 'MCX',
+            tsym: day.contract.symbol,
+            qty: String(quantity),
+            prc: day.currentPrice.toFixed(2),
+            prd: 'I',
+            trantype: day.direction === 'SELL' ? 'S' : 'B',
+            prctyp: 'LMT'
+        };
+
+        let required: number;
+        let available: number;
+        try {
+            const [marginResponse, limitsResponse]: any[] = await Promise.all([
+                shoonya.getBasketMargin(order),
+                shoonya.getLimits()
+            ]);
+            if (marginResponse?.stat !== 'Ok' || limitsResponse?.stat !== 'Ok') {
+                throw new Error(marginResponse?.emsg || limitsResponse?.emsg || 'Shoonya returned an incomplete response');
+            }
+            required = Number(marginResponse.basket_margin ?? marginResponse.margin_used);
+            available = Number(limitsResponse.cash || 0)
+                + Number(limitsResponse.payin || 0)
+                + Number(limitsResponse.collateral || limitsResponse.collat || 0);
+            if (!Number.isFinite(required) || required <= 0 || !Number.isFinite(available)) {
+                throw new Error('Shoonya returned invalid available/required margin values');
+            }
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            await setMarginError(`Crude margin unavailable: ${message}`);
+            return;
+        }
+
+        const changed = day.requiredMargin !== required
+            || day.availableMargin !== available
+            || day.marginError !== null;
+        day.requiredMargin = required;
+        day.availableMargin = available;
+        day.marginError = null;
+        if (changed) {
+            await this.persistDay(day.status);
+            await this.log(day.tradeDate, 'info',
+                `Margin updated: required ₹${required.toFixed(2)}, available ₹${available.toFixed(2)}`);
         }
     }
 
@@ -1241,9 +1658,8 @@ class CrudeOilBreakoutEngine {
         const entryStatus = String(entryRow?.status || '').toUpperCase();
         const fillState = classifyCrudeEntryFill(entryOrder.quantity, entryOrder.filledQuantity, entryStatus);
         if (fillState === 'REJECTED' || (entryOrder.filledQuantity === 0 && isRejectedOrderStatus(entryStatus))) {
-            day.status = 'REJECTED';
             day.error = `Shoonya entry order ${entryStatus.toLowerCase() || entryOrder.status.toLowerCase()}`;
-            await this.persistDay('REJECTED');
+            await this.finishRejectedTrade(day);
             await this.log(day.tradeDate, 'error', day.error);
             return;
         }
@@ -1302,9 +1718,9 @@ class CrudeOilBreakoutEngine {
                         await this.persistDay('EXITING');
                         return;
                     }
-                    day.status = 'COMPLETE';
                     day.completedAt = day.completedAt || new Date().toISOString();
-                    await this.persistDay('COMPLETE');
+                    day.exitReason ||= this.inferExitReason(day, day.exitPrice);
+                    await this.finalizeCompletedTrade(day);
                     await this.log(day.tradeDate, 'info',
                         `Broker orders closed the position (${day.exitReason || this.inferExitReason(day, day.exitPrice)}) at ₹${day.exitPrice.toFixed(2)}; P&L ₹${day.realizedPnl.toFixed(2)}`);
                 } else {
@@ -1362,6 +1778,7 @@ class CrudeOilBreakoutEngine {
             if (day.status !== 'EXITING') {
                 day.status = 'ACTIVE';
                 if (entryOrder.filledQuantity === 0) await this.maybeRepriceEntry(day, entryRow);
+                await this.updateCrudeTrailing(day);
                 await this.ensureProtectiveOrders(day);
                 if (day.status !== 'ACTIVE') return;
                 await this.persistDay('ACTIVE');
@@ -1375,9 +1792,8 @@ class CrudeOilBreakoutEngine {
                 if (!cancelled) return;
             }
             if (entryOrder.status === 'CANCELLED' || entryOrder.status === 'REJECTED') {
-                day.status = 'REJECTED';
                 day.error = 'Entry limit remained unfilled until square-off; no further trade will be attempted today';
-                await this.persistDay('REJECTED');
+                await this.finishRejectedTrade(day);
                 await this.log(day.tradeDate, 'warning', day.error);
             }
         }
@@ -1421,34 +1837,49 @@ class CrudeOilBreakoutEngine {
         const exitSide: 'B' | 'S' = day.direction === 'BUY' ? 'S' : 'B';
         const quote = await shoonya.getMarketableLimitPrice('MCX', day.contract.token, exitSide, 0);
         const roles: Array<'STOP_LOSS' | 'TARGET'> = ['STOP_LOSS', 'TARGET'];
+        let protectiveOrdersSynchronized = true;
         for (const role of roles) {
             const working = day.exitOrders.find(order =>
                 order.role === role && isCrudeOrderWorking(order)
             );
             if (working) {
-                if (working.quantity !== day.openQuantity) {
-                    if (!working.orderId || working.filledQuantity > 0) return;
-                    const priceType = working.priceType || (role === 'STOP_LOSS' ? 'SL-LMT' : 'LMT');
-                    if (!isPositiveNumber(working.price)
-                        || (priceType === 'SL-LMT' && !isPositiveNumber(working.triggerPrice))) {
-                        this.state.lastError = `Cannot safely resize ${role} order ${working.tag}; its persisted prices are incomplete`;
-                        await this.logOnce(`${day.tradeDate}-resize-${working.tag}`, day.tradeDate, 'error', this.state.lastError);
+                const triggerPrice = role === 'STOP_LOSS'
+                    ? roundCrudePriceToTick(day.stopLoss, quote.tickSize)
+                    : undefined;
+                const price = role === 'STOP_LOSS'
+                    ? offsetCrudeLimitPrice(triggerPrice!, CRUDE_STOP_LIMIT_OFFSET, quote.tickSize, exitSide)
+                    : roundCrudePriceToTick(day.target, quote.tickSize);
+                const quantityChanged = working.quantity !== day.openQuantity;
+                const triggerChanged = role === 'STOP_LOSS'
+                    && Math.abs((working.triggerPrice || 0) - triggerPrice!) >= quote.tickSize / 2;
+                const priceChanged = Math.abs((working.price || 0) - price) >= quote.tickSize / 2;
+                if (quantityChanged || triggerChanged || priceChanged) {
+                    if (!working.orderId || working.filledQuantity > 0) {
+                        if (!working.orderId) {
+                            this.state.lastError = `Cannot safely update ${role} order ${working.tag} before Shoonya confirms its order ID`;
+                            await this.logOnce(`${day.tradeDate}-update-${working.tag}`, day.tradeDate, 'error', this.state.lastError);
+                        }
+                        protectiveOrdersSynchronized = false;
                         return;
                     }
+                    const priceType = working.priceType || (role === 'STOP_LOSS' ? 'SL-LMT' : 'LMT');
                     await shoonya.modifyOrder({
                         orderId: working.orderId,
                         exchange: 'MCX',
                         tradingSymbol: day.contract.symbol,
                         quantity: day.openQuantity,
-                        price: working.price,
+                        price,
                         priceType,
-                        triggerPrice: working.triggerPrice
+                        triggerPrice
                     });
                     working.quantity = day.openQuantity;
+                    working.price = price;
+                    working.triggerPrice = triggerPrice;
                     working.lastModifyAt = Date.now();
                     await this.persistDay(day.status);
+                    const updateType = quantityChanged && !triggerChanged && !priceChanged ? 'Resized' : 'Trailed';
                     await this.log(day.tradeDate, 'info',
-                        `Resized ${role} order ${working.orderId} to current open quantity ${day.openQuantity}`);
+                        `${updateType} ${role} order ${working.orderId}: price ₹${price.toFixed(2)}${triggerPrice ? `, trigger ₹${triggerPrice.toFixed(2)}` : ''}`);
                 }
                 continue;
             }
@@ -1456,6 +1887,7 @@ class CrudeOilBreakoutEngine {
             if (attempts >= 5) {
                 this.state.lastError = `Could not establish a ${role} order after ${attempts} attempts for ${day.contract.symbol}`;
                 await this.logOnce(`${day.tradeDate}-${role}-retry-limit`, day.tradeDate, 'error', this.state.lastError);
+                protectiveOrdersSynchronized = false;
                 continue;
             }
             const order: CrudeOrder = {
@@ -1498,6 +1930,7 @@ class CrudeOilBreakoutEngine {
                 return;
             }
         }
+        if (protectiveOrdersSynchronized) day.protectiveOrdersNeedUpdate = false;
     }
 
     private async refreshActivePrice(day: CrudeDay): Promise<void> {
@@ -1571,8 +2004,7 @@ class CrudeOilBreakoutEngine {
             day.realizedPnl = calculateCrudePnl(day.direction!, day.entryPrice, price, day.exitedQuantity);
             day.unrealizedPnl = 0;
             day.completedAt = new Date().toISOString();
-            day.status = 'COMPLETE';
-            await this.persistDay('COMPLETE');
+            await this.finalizeCompletedTrade(day);
             await this.log(day.tradeDate, 'info',
                 `[VIRTUAL] Closed ${day.contract.symbol} at ₹${price.toFixed(2)} (${day.exitReason}); realized P&L ₹${day.realizedPnl.toFixed(2)}`);
             return;
@@ -1685,7 +2117,7 @@ class CrudeOilBreakoutEngine {
         await this.submitLiveOrder(day, order, side, 'LMT');
     }
 
-    private getVirtualExitReason(day: CrudeDay, price: number): string | null {
+    private getExitLevelReason(day: CrudeDay, price: number): string | null {
         if (!day.direction) return null;
         if (day.direction === 'BUY') {
             if (price <= day.stopLoss) return 'STOP_LOSS';
@@ -1695,6 +2127,174 @@ class CrudeOilBreakoutEngine {
             if (price <= day.target) return 'TARGET';
         }
         return null;
+    }
+
+    private async activateCrudeBreakeven(day: CrudeDay, price: number): Promise<boolean> {
+        if (day.status !== 'ACTIVE' || !day.contract || day.trailingActive || !day.direction || day.openQuantity <= 0
+            || !isPositiveNumber(day.entryPrice) || !isPositiveNumber(day.initialStopLoss)
+            || (day.entryOrder && day.entryOrder.filledQuantity < day.entryOrder.quantity)
+            || !isPositiveNumber(price) || Date.now() - this.lastBreakevenAttemptAt < 5_000) {
+            return false;
+        }
+
+        const highestSinceEntry = Math.max(day.trailingHigh || day.entryPrice, day.entryPrice, price);
+        const lowestSinceEntry = Math.min(day.trailingLow || day.entryPrice, day.entryPrice, price);
+        const levels = calculateCrudeTrailingLevels(
+            day.direction,
+            day.entryPrice,
+            day.initialStopLoss,
+            day.stopLoss,
+            day.target,
+            highestSinceEntry,
+            lowestSinceEntry,
+            null,
+            false,
+            CRUDE_TRAILING_BREAKEVEN_OFFSET,
+            CRUDE_TRAILING_ATR_MULTIPLIER
+        );
+        if (!levels.trailingActive) return false;
+
+        this.lastBreakevenAttemptAt = Date.now();
+        const quote = await shoonya.getMarketableLimitPrice(
+            'MCX',
+            day.contract!.token,
+            day.direction === 'BUY' ? 'S' : 'B',
+            0
+        );
+        if (!isPositiveNumber(quote.tickSize)) {
+            throw new Error('Shoonya returned an invalid tick size for Crude breakeven protection');
+        }
+
+        const stopLoss = roundCrudePriceToTick(levels.stopLoss, quote.tickSize);
+        const favorableStopMove = day.direction === 'BUY'
+            ? stopLoss - day.stopLoss
+            : day.stopLoss - stopLoss;
+        if (favorableStopMove < quote.tickSize / 2) return false;
+
+        day.stopLoss = stopLoss;
+        day.trailingActive = true;
+        day.trailingActivatedAt = Date.now();
+                if (day.mode === 'LIVE') day.protectiveOrdersNeedUpdate = true;
+        const update: CrudeLevelSnapshot = {
+            at: new Date(day.trailingActivatedAt).toISOString(),
+            reason: 'Reached +1R; breakeven protection',
+            stopLoss: day.stopLoss,
+            target: day.target
+        };
+        day.levelHistory.push(update);
+        await this.persistDay(day.status);
+        await this.log(day.tradeDate, 'info',
+            `Crude levels updated (${update.reason}): SL ₹${update.stopLoss.toFixed(2)}, target ₹${update.target.toFixed(2)}`);
+        return true;
+    }
+
+    private async updateCrudeTrailing(day: CrudeDay): Promise<void> {
+        const now = Date.now();
+        if (day.status !== 'ACTIVE' || !day.contract || !day.direction || day.openQuantity <= 0
+            || !isPositiveNumber(day.entryPrice) || !isPositiveNumber(day.initialStopLoss)
+            || !day.entryTime || now - this.lastTrailingRefreshAt < CRUDE_TRAILING_REFRESH_INTERVAL_MS
+            || (day.entryOrder && day.entryOrder.filledQuantity < day.entryOrder.quantity)) {
+            return;
+        }
+        this.lastTrailingRefreshAt = now;
+
+        const sessionStart = this.getSession(day.tradeDate).openTime;
+        const candles = await shoonya.getTimePriceSeries(
+            'MCX',
+            day.contract.token,
+            timeToEpochSeconds(day.tradeDate, sessionStart),
+            String(Math.floor(now / 1000)),
+            '5'
+        ) as CrudeCandle[];
+        const bars = getCompletedCrudeFiveMinuteCandles(candles, day.tradeDate, now);
+        if (candles.length > 0 && bars.length === 0) {
+            throw new Error('Shoonya returned no valid completed Crude 5-minute OHLC candles for trailing');
+        }
+        const entryTime = Date.parse(day.entryTime);
+        if (!Number.isFinite(entryTime)) throw new Error('Crude trailing cannot parse the entry fill time');
+        const firstFullBar = Math.ceil(entryTime / 300_000) * 300_000;
+        const newBars = bars.filter(bar =>
+            bar.time >= firstFullBar && bar.time > day.lastTrailingCandleEpoch
+        );
+        if (!newBars.length) return;
+
+        const quote = await shoonya.getMarketableLimitPrice(
+            'MCX',
+            day.contract.token,
+            day.direction === 'BUY' ? 'S' : 'B',
+            0
+        );
+        if (!isPositiveNumber(quote.tickSize) || !isPositiveNumber(quote.ltp)) {
+            throw new Error('Shoonya returned an invalid tick size or price for Crude trailing');
+        }
+        if (day.status !== 'ACTIVE' || day.openQuantity <= 0) return;
+        day.currentPrice = quote.ltp;
+        day.lastPriceAt = new Date().toISOString();
+        day.priceSource = 'REST';
+
+        const updates: CrudeLevelSnapshot[] = [];
+        const indexByTime = new Map(bars.map((bar, index) => [bar.time, index]));
+        day.trailingHigh = isPositiveNumber(day.trailingHigh) ? day.trailingHigh : day.entryPrice;
+        day.trailingLow = isPositiveNumber(day.trailingLow) ? day.trailingLow : day.entryPrice;
+
+        for (const bar of newBars) {
+            const index = indexByTime.get(bar.time);
+            if (index === undefined) continue;
+            day.trailingHigh = Math.max(day.trailingHigh, bar.high);
+            day.trailingLow = Math.min(day.trailingLow, bar.low);
+            const atrValue = calculateCrudeAtr(bars, index, CRUDE_TRAILING_ATR_PERIOD);
+            const atr = atrValue !== null && atrValue > 0 ? atrValue : null;
+            const previousTrailingActive = day.trailingActive;
+            const levels = calculateCrudeTrailingLevels(
+                day.direction,
+                day.entryPrice,
+                day.initialStopLoss,
+                day.stopLoss,
+                day.target,
+                day.trailingHigh,
+                day.trailingLow,
+                previousTrailingActive
+                    && bar.time + 5 * 60_000 > day.trailingActivatedAt
+                    ? atr
+                    : null,
+                day.trailingActive,
+                CRUDE_TRAILING_BREAKEVEN_OFFSET,
+                CRUDE_TRAILING_ATR_MULTIPLIER
+            );
+            day.trailingActive = levels.trailingActive;
+            if (!previousTrailingActive && levels.trailingActive) {
+                day.trailingActivatedAt = bar.time + 5 * 60_000;
+            }
+
+            const nextStopLoss = roundCrudePriceToTick(levels.stopLoss, quote.tickSize);
+            const favorableStopMove = day.direction === 'BUY'
+                ? nextStopLoss - day.stopLoss
+                : day.stopLoss - nextStopLoss;
+            if (favorableStopMove >= quote.tickSize / 2) {
+                day.stopLoss = nextStopLoss;
+                if (day.mode === 'LIVE') day.protectiveOrdersNeedUpdate = true;
+                const reason = previousTrailingActive
+                    ? '2× ATR trailing update'
+                    : 'Reached +1R; breakeven protection';
+                const update = {
+                    at: new Date(bar.time + 5 * 60_000).toISOString(),
+                    reason,
+                    stopLoss: day.stopLoss,
+                    target: day.target
+                };
+                day.levelHistory.push(update);
+                updates.push(update);
+            }
+            day.lastTrailingCandleEpoch = bar.time;
+        }
+
+        if (newBars.length) {
+            await this.persistDay(day.status);
+            for (const update of updates) {
+                await this.log(day.tradeDate, 'info',
+                    `Crude levels updated (${update.reason}): SL ₹${update.stopLoss.toFixed(2)}, target ₹${update.target.toFixed(2)}`);
+            }
+        }
     }
 
     private handleBackgroundError(context: string, error: unknown): void {
@@ -1709,13 +2309,38 @@ class CrudeOilBreakoutEngine {
         const levels = calculateCrudeLevels(
             day.direction!,
             entryPrice,
-            day.reference!.range,
-            this.state.config.STOP_LOSS_MULTIPLIER,
+            day.reference!,
             this.state.config.TARGET_MULTIPLIER
         );
+        const hadLevels = isPositiveNumber(day.initialStopLoss) && isPositiveNumber(day.initialTarget);
         day.entryPrice = entryPrice;
-        day.stopLoss = levels.stopLoss;
-        day.target = levels.target;
+        if (!day.entryTime) day.entryTime = new Date().toISOString();
+        if (!day.levelHistory) day.levelHistory = [];
+        if (!hadLevels) {
+            day.initialStopLoss = levels.stopLoss;
+            day.initialTarget = levels.target;
+            day.stopLoss = levels.stopLoss;
+            day.target = levels.target;
+            day.trailingActive = false;
+            day.trailingHigh = entryPrice;
+            day.trailingLow = entryPrice;
+            day.levelHistory.push({
+                at: day.entryTime,
+                reason: 'Initial levels',
+                stopLoss: levels.stopLoss,
+                target: levels.target
+            });
+        } else if (!day.trailingActive
+            && (day.stopLoss !== levels.stopLoss || day.target !== levels.target)) {
+            day.stopLoss = levels.stopLoss;
+            day.target = levels.target;
+            day.levelHistory.push({
+                at: new Date().toISOString(),
+                reason: 'Entry fill average updated',
+                stopLoss: levels.stopLoss,
+                target: levels.target
+            });
+        }
     }
 
     private updatePnl(day: CrudeDay): void {
@@ -1739,10 +2364,47 @@ class CrudeOilBreakoutEngine {
         return day.exitReason || 'BROKER_BRACKET_EXIT';
     }
 
+    private syncCurrentTrade(day: CrudeDay): void {
+        if (!day.currentTradeId || !day.direction) return;
+        const trade: CrudeTradeRecord = {
+            tradeId: day.currentTradeId,
+            direction: day.direction,
+            status: day.status,
+            mode: day.mode,
+            instrument: day.instrument,
+            symbol: day.contract?.symbol || day.instrument,
+            triggerPrice: day.triggerPrice,
+            estimatedRisk: day.estimatedRisk,
+            requestedQuantity: day.requestedQuantity,
+            entryPrice: day.entryPrice,
+            stopLoss: day.stopLoss,
+            target: day.target,
+            initialStopLoss: day.initialStopLoss,
+            initialTarget: day.initialTarget,
+            entryTime: day.entryTime,
+            levelHistory: [...day.levelHistory],
+            exitPrice: day.exitPrice,
+            exitReason: day.exitReason,
+            realizedPnl: day.realizedPnl,
+            unrealizedPnl: day.unrealizedPnl,
+            createdAt: day.createdAt,
+            completedAt: day.completedAt,
+            error: day.error
+        };
+        const existingIndex = day.trades.findIndex(item => item.tradeId === trade.tradeId);
+        if (existingIndex === -1) {
+            day.trades.push(trade);
+        } else {
+            day.trades[existingIndex] = trade;
+        }
+    }
+
     private async persistDay(status: DayStatus): Promise<void> {
         const day = this.state.day;
         if (!day) throw new Error('Cannot persist missing Crude day state');
         day.status = status;
+        day.tradeInitiated = day.tradeInitiated || day.buyTradeInitiated || day.sellTradeInitiated;
+        this.syncCurrentTrade(day);
         await db.updateCrudeBreakoutDay(day.tradeDate, status, day.tradeInitiated, day);
         this.state.status = status;
         this.state.updatedAt = new Date().toISOString();

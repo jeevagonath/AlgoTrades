@@ -2,9 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     calculateCrudeLevels,
+    calculateCrudeAtr,
     calculateEstimatedRisk,
+    calculateCrudeTrailingLevels,
     calculateReferenceCandle,
     calculateReferencePreview,
+    getCompletedCrudeFiveMinuteCandles,
     canInitiateCrudeTrade,
     classifyCrudeEntryFill,
     getBreakoutDirection,
@@ -54,23 +57,68 @@ test('detects genuine crossings and ignores a price already beyond a breakout le
     assert.equal(getBreakoutDirection(7201, 7202, 7200, 7170), null);
 });
 
-test('calculates target and stop from actual execution price in either direction', () => {
-    assert.deepEqual(calculateCrudeLevels('BUY', 7201, 30, 1, 2), {
-        stopLoss: 7171,
+test('uses the 17:00 reference candle boundary for stops in either direction', () => {
+    const reference = { high: 7200, low: 7170, range: 30 };
+    assert.deepEqual(calculateCrudeLevels('BUY', 7201, reference, 2), {
+        stopLoss: 7170,
         target: 7261
     });
-    assert.deepEqual(calculateCrudeLevels('SELL', 7169, 30, 1, 2), {
-        stopLoss: 7199,
+    assert.deepEqual(calculateCrudeLevels('SELL', 7169, reference, 2), {
+        stopLoss: 7200,
         target: 7109
     });
 });
 
-test('calculates estimated monetary risk and honors configured square-off time', () => {
-    assert.equal(calculateEstimatedRisk(30, 100, 2), 6000);
+test('calculates estimated monetary risk from stop distance and honors square-off time', () => {
+    assert.equal(calculateEstimatedRisk(31, 100, 2), 6200);
     assert.equal(isSquareOffTime(23 * 60, '23:00'), true);
     assert.equal(isSquareOffTime(22 * 60 + 59, '23:00'), false);
     assert.equal(isSquareOffTime(23 * 60 + 30, '23:30'), true);
     assert.equal(isSquareOffTime(23 * 60 + 29, '23:30'), false);
+});
+
+test('trails buy and sell stops after one risk unit while keeping the original target fixed', () => {
+    const buyAtBreakeven = calculateCrudeTrailingLevels(
+        'BUY', 7547, 7507, 7507, 7627, 7587, 7507, null, false, 2
+    );
+    assert.deepEqual(buyAtBreakeven, { stopLoss: 7549, target: 7627, trailingActive: true });
+
+    const buyWithAtr = calculateCrudeTrailingLevels(
+        'BUY', 7547, 7507, buyAtBreakeven.stopLoss, buyAtBreakeven.target, 7600, 7507, 10, true, 2
+    );
+    assert.deepEqual(buyWithAtr, { stopLoss: 7580, target: 7627, trailingActive: true });
+
+    const sellAtBreakeven = calculateCrudeTrailingLevels(
+        'SELL', 7169, 7200, 7200, 7109, 7200, 7138, null, false, 2
+    );
+    assert.deepEqual(sellAtBreakeven, { stopLoss: 7167, target: 7109, trailingActive: true });
+
+    const sellWithAtr = calculateCrudeTrailingLevels(
+        'SELL', 7169, 7200, sellAtBreakeven.stopLoss, sellAtBreakeven.target, 7200, 7130, 10, true, 2
+    );
+    assert.deepEqual(sellWithAtr, { stopLoss: 7150, target: 7109, trailingActive: true });
+    assert.deepEqual(calculateCrudeTrailingLevels(
+        'SELL', 7169, 7200, sellWithAtr.stopLoss, sellWithAtr.target, 7200, 7135, 12, true, 2
+    ), { stopLoss: 7150, target: 7109, trailingActive: true });
+});
+
+test('uses only completed five-minute candles for Crude trailing', () => {
+    const now = Date.parse('2026-12-21T12:06:00Z');
+    assert.deepEqual(getCompletedCrudeFiveMinuteCandles([
+        { time: '2026-12-21T17:25:00', inth: '7600', intl: '7580', intc: '7590' },
+        { time: '21-DEC-2026 17:30:00', inth: '7620', intl: '7590', intc: '7610' },
+        { time: '21-DEC-2026 17:35:00', inth: '7630', intl: '7600', intc: '7620' }
+    ], '2026-12-21', now).map(candle => candle.high), [7600, 7620]);
+});
+
+test('calculates the standard Wilder-smoothed Crude ATR from completed five-minute bars', () => {
+    const candles = [
+        { time: 0, high: 10, low: 0, close: 5 },
+        { time: 1, high: 20, low: 10, close: 15 },
+        { time: 2, high: 30, low: 20, close: 25 }
+    ];
+    assert.equal(calculateCrudeAtr(candles, 1, 2), 12.5);
+    assert.equal(calculateCrudeAtr(candles, 2, 2), 13.75);
 });
 
 test('rounds direction-aware Crude LMT prices to exchange ticks', () => {
@@ -79,10 +127,14 @@ test('rounds direction-aware Crude LMT prices to exchange ticks', () => {
     assert.equal(roundCrudePriceToTick(7200.24, 0.5), 7200);
 });
 
-test('allows only one initiated trade per day and classifies partial and rejected broker fills', () => {
-    assert.equal(canInitiateCrudeTrade(false, 'READY', 1), true);
-    assert.equal(canInitiateCrudeTrade(true, 'READY', 1), false);
-    assert.equal(canInitiateCrudeTrade(false, 'READY', 2), false);
+test('allows at most one BUY and one SELL trade per day and classifies broker fills', () => {
+    assert.equal(canInitiateCrudeTrade('BUY', false, false, 'READY'), true);
+    assert.equal(canInitiateCrudeTrade('SELL', false, false, 'READY'), true);
+    assert.equal(canInitiateCrudeTrade('BUY', true, false, 'READY'), false);
+    assert.equal(canInitiateCrudeTrade('SELL', true, false, 'READY'), true);
+    assert.equal(canInitiateCrudeTrade('BUY', false, true, 'READY'), true);
+    assert.equal(canInitiateCrudeTrade('SELL', false, true, 'READY'), false);
+    assert.equal(canInitiateCrudeTrade('SELL', false, false, 'ACTIVE'), false);
     assert.equal(classifyCrudeEntryFill(100, 40, 'PARTIAL'), 'PARTIAL');
     assert.equal(classifyCrudeEntryFill(100, 100, 'COMPLETE'), 'FILLED');
     assert.equal(classifyCrudeEntryFill(100, 0, 'REJECTED'), 'REJECTED');
