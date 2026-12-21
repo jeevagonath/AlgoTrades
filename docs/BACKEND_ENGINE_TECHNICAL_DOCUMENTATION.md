@@ -2007,7 +2007,7 @@ The dashboard charge calculation uses the application's current estimated NFO fe
 
 ### 33.1 Setup and configuration
 
-Apply `backend/supabase/migrations/20261221_add_crude_oil_breakout.sql` before using the engine. Then open the **Crude Breakout** workspace in the dashboard. The initial mode is `VIRTUAL`; a Shoonya login is required for live prices in either mode.
+Apply `backend/supabase/migrations/20261221_add_crude_oil_breakout.sql` before using the engine. Then open the **Crude Breakout** workspace in the dashboard. The initial mode is `VIRTUAL` and paper trading is armed by default; it simulates trades from Shoonya prices and never submits broker orders. A Shoonya login is required for live prices in either mode. Switching to LIVE stops paper trading, and LIVE mode must be armed separately.
 
 The workspace provides the instrument (`CRUDEOIL` or `CRUDEOILM`), lots, execution mode, maximum monetary risk, target/stop multipliers, session hours and square-off time. The 17:00–18:00 IST reference candle is fixed. Defaults are 09:15–23:30 IST session hours with square-off at 23:30 IST. Settings are locked for the day once its reference candle has been confirmed, preventing contract/risk settings from changing after levels are established. Only one trade may be initiated per day.
 

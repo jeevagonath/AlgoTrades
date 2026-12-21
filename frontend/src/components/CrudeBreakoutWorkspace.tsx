@@ -244,10 +244,14 @@ export function CrudeBreakoutWorkspace() {
 
     const changeMode = async (mode: ExecutionMode) => {
         if (mode === 'LIVE' && !window.confirm(
-            'Switch to LIVE mode? A confirmed breakout can submit real MCX LMT orders. Entry prices use a 1-point directional buffer; stop and target exits are separate client-managed orders, not atomic broker OCO.'
+            'Switch to LIVE mode? Paper trading will be stopped. You must separately arm LIVE trading before real MCX orders can be submitted.'
         )) return;
         setSaving(true);
         try {
+            if (mode === 'LIVE' && engine?.enabled) {
+                const disabled = await crudeBreakoutApi.disable();
+                setEngine(disabled.data);
+            }
             const response = await crudeBreakoutApi.updateConfig({ ...config, MODE: mode });
             setEngine(response.data);
             setConfig(response.data.config);
@@ -378,7 +382,7 @@ export function CrudeBreakoutWorkspace() {
                 ? 'border-sky-300 bg-sky-50 text-sky-900 dark:border-sky-900 dark:bg-sky-950/30 dark:text-sky-200'
                 : 'border-rose-300 bg-rose-50 text-rose-900 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-200'}`}>
                 {config.MODE === 'VIRTUAL'
-                    ? 'Paper trading uses Shoonya MCX prices and simulates entry/exit fills. It does not submit broker orders.'
+                    ? 'Paper trading is armed by default, uses Shoonya MCX prices to simulate entry/exit fills, and never submits broker orders.'
                     : 'LIVE mode uses Shoonya-supported MCX MIS limit orders. Entry uses a 1-point directional buffer; SL-LMT and target LMT are separate client-managed exits, not atomic OCO.'}
             </div>
 

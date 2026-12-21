@@ -48,6 +48,7 @@ export interface CrudeBreakoutConfig {
     SQUARE_OFF_TIME: string;
     MAX_RISK_INR: number;
     SESSION_OVERRIDES: Record<string, SessionOverride>;
+    PAPER_AUTO_ARM_INITIALIZED: boolean;
 }
 
 interface CrudeOrder {
@@ -135,7 +136,8 @@ const DEFAULT_CONFIG: CrudeBreakoutConfig = {
     SESSION_CLOSE_TIME: '23:30',
     SQUARE_OFF_TIME: '23:30',
     MAX_RISK_INR: 5000,
-    SESSION_OVERRIDES: {}
+    SESSION_OVERRIDES: {},
+    PAPER_AUTO_ARM_INITIALIZED: true
 };
 
 const ENGINE_INTERVAL_MS = 5000;
@@ -235,8 +237,8 @@ function createEmptyDay(date: string, config: CrudeBreakoutConfig): CrudeDay {
 
 class CrudeOilBreakoutEngine {
     private state: CrudeEngineState = {
-        enabled: false,
-        status: 'DISABLED',
+        enabled: true,
+        status: 'ARMED',
         config: { ...DEFAULT_CONFIG },
         tradeDate: getIstDateKey(new Date()),
         day: null,
@@ -265,11 +267,19 @@ class CrudeOilBreakoutEngine {
         try {
             const saved = await db.getCrudeBreakoutConfig();
             if (saved) {
+                const savedConfig = (saved.config || {}) as Partial<CrudeBreakoutConfig>;
                 this.state.config = this.validateConfig({
                     ...DEFAULT_CONFIG,
-                    ...(saved.config as Partial<CrudeBreakoutConfig>)
+                    ...savedConfig
                 });
                 this.state.enabled = saved.enabled;
+                if (!savedConfig.PAPER_AUTO_ARM_INITIALIZED) {
+                    if (!saved.enabled && this.state.config.MODE === 'VIRTUAL') {
+                        this.state.enabled = true;
+                    }
+                    this.state.config.PAPER_AUTO_ARM_INITIALIZED = true;
+                    await db.saveCrudeBreakoutConfig(this.state.enabled, this.state.config);
+                }
             }
 
             const active = await db.getActiveCrudeBreakoutDay();
