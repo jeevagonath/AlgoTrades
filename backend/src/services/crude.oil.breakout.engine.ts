@@ -95,6 +95,7 @@ interface CrudeDay {
     target: number;
     currentPrice: number;
     lastPriceAt: string;
+    priceSource: 'WEBSOCKET' | 'REST' | null;
     entryOrder: CrudeOrder | null;
     exitOrders: CrudeOrder[];
     liveOrderIds: string[];
@@ -140,6 +141,7 @@ const DEFAULT_CONFIG: CrudeBreakoutConfig = {
 const ENGINE_INTERVAL_MS = 5000;
 const MAX_ENTRY_PRICE_AGE_MS = 30_000;
 const BROKER_SYNC_INTERVAL_MS = 10_000;
+const CONTRACT_RETRY_INTERVAL_MS = 30_000;
 const REFERENCE_RETRY_INTERVAL_MS = 30_000;
 const CRUDE_ENTRY_PRICE_OFFSET = 1;
 const CRUDE_STOP_LIMIT_OFFSET = 1;
@@ -215,6 +217,7 @@ function createEmptyDay(date: string, config: CrudeBreakoutConfig): CrudeDay {
         target: 0,
         currentPrice: 0,
         lastPriceAt: '',
+        priceSource: null,
         entryOrder: null,
         exitOrders: [],
         liveOrderIds: [],
@@ -248,6 +251,7 @@ class CrudeOilBreakoutEngine {
     private subscribedTokens = new Set<string>();
     private lastBreakoutPrice: number | null = null;
     private lastBrokerSyncAt = 0;
+    private lastContractAttemptAt = 0;
     private lastReferenceAttemptAt = 0;
     private lastPersistAt = 0;
     private lastLoggedError = '';
@@ -288,10 +292,7 @@ class CrudeOilBreakoutEngine {
                 this.state.status = this.state.enabled ? 'ARMED' : 'DISABLED';
             }
 
-            if (this.state.enabled
-                || (this.state.day && ['ENTERING', 'ACTIVE', 'EXITING'].includes(this.state.day.status))) {
-                this.startMarketDataListener();
-            }
+            this.startMarketDataListener();
             this.timer = setInterval(() => { void this.tick(); }, ENGINE_INTERVAL_MS);
             this.timer.unref();
             await this.tick();
@@ -331,6 +332,7 @@ class CrudeOilBreakoutEngine {
 
         const config = this.validateConfig({ ...this.state.config, ...input });
         await db.saveCrudeBreakoutConfig(this.state.enabled, config);
+        if (config.INSTRUMENT !== this.state.config.INSTRUMENT) this.lastContractAttemptAt = 0;
         this.state.config = config;
         this.state.lastError = null;
         await this.log(null, 'info', `Configuration saved: ${JSON.stringify(config)}`);
@@ -454,9 +456,6 @@ class CrudeOilBreakoutEngine {
     }
 
     private shouldKeepExtendedMarketSession(): boolean {
-        const managingTrade = Boolean(this.state.day?.tradeInitiated
-            && ['ENTERING', 'ACTIVE', 'EXITING'].includes(this.state.day.status));
-        if (!this.state.enabled && !managingTrade) return false;
         const now = new Date();
         const date = getIstDateKey(now);
         const session = this.getSession(date);
@@ -518,6 +517,7 @@ class CrudeOilBreakoutEngine {
 
         day.currentPrice = ltp;
         day.lastPriceAt = new Date().toISOString();
+        day.priceSource = 'WEBSOCKET';
         this.state.updatedAt = day.lastPriceAt;
 
         if (day.status === 'ACTIVE' && day.mode === 'VIRTUAL' && day.openQuantity > 0) {
@@ -570,10 +570,7 @@ class CrudeOilBreakoutEngine {
         if (this.isTicking) return;
         this.isTicking = true;
         try {
-            if (this.state.enabled
-                || (this.state.day && ['ENTERING', 'ACTIVE', 'EXITING'].includes(this.state.day.status))) {
-                await shoonya.ensureMarketWebSocket();
-            }
+            if (shoonya.isLoggedIn()) await shoonya.ensureMarketWebSocket();
             const now = new Date();
             const tradeDate = getIstDateKey(now);
             const nowMinutes = getIstMinutes(now);
@@ -596,21 +593,26 @@ class CrudeOilBreakoutEngine {
                 return;
             }
 
-            if (!this.state.enabled) {
+            if (!shoonya.isLoggedIn()) {
+                if (this.state.enabled) {
+                    throw new Error('Shoonya disconnected; the Crude strategy is waiting for a live market session');
+                }
                 this.state.status = 'DISABLED';
                 return;
-            }
-            if (!shoonya.isLoggedIn()) {
-                throw new Error('Shoonya disconnected; the Crude strategy is waiting for a live market session');
             }
 
             const session = this.getSession(tradeDate);
             if (!session.isTradingDay) {
-                this.state.status = 'NO_TRADE';
+                this.state.status = this.state.enabled ? 'NO_TRADE' : 'DISABLED';
                 return;
             }
             await this.ensureDay(tradeDate);
             const day = this.state.day!;
+            if (!await this.ensureMarketContract(day)) return;
+            if (!this.state.enabled) {
+                this.state.status = 'DISABLED';
+                return;
+            }
             if (day.tradeInitiated || ['NO_TRADE', 'REJECTED', 'FAILED', 'COMPLETE'].includes(day.status)) {
                 this.state.status = day.status;
                 return;
@@ -639,6 +641,7 @@ class CrudeOilBreakoutEngine {
             }
             day.currentPrice = price;
             day.lastPriceAt = new Date().toISOString();
+            day.priceSource = 'REST';
             this.lastBreakoutPrice = price;
             day.breakoutStatus = price > day.reference.high
                 ? 'Above reference high; waiting for a fresh cross'
@@ -708,9 +711,8 @@ class CrudeOilBreakoutEngine {
         const now = Date.now();
         if (now - this.lastReferenceAttemptAt < REFERENCE_RETRY_INTERVAL_MS) return;
         this.lastReferenceAttemptAt = now;
-        const contract = await this.resolveContract(day.tradeDate);
-        day.contract = contract;
-        this.subscribeContract(contract.token);
+        if (!await this.ensureMarketContract(day)) return;
+        const contract = day.contract!;
 
         const start = timeToEpochSeconds(day.tradeDate, this.state.config.REFERENCE_START_TIME);
         const end = timeToEpochSeconds(day.tradeDate, this.state.config.REFERENCE_END_TIME);
@@ -726,7 +728,33 @@ class CrudeOilBreakoutEngine {
         this.emitState();
     }
 
-    private async resolveContract(tradeDate: string): Promise<CrudeDay['contract'] & {}> {
+    private async ensureMarketContract(day: CrudeDay): Promise<boolean> {
+        const current = day.contract
+            && day.instrument === this.state.config.INSTRUMENT
+            && day.contract.expiry > day.tradeDate;
+        if (current) {
+            this.subscribeContract(day.contract!.token);
+            return true;
+        }
+
+        if (Date.now() - this.lastContractAttemptAt < CONTRACT_RETRY_INTERVAL_MS) return false;
+        this.lastContractAttemptAt = Date.now();
+        const resolved = await this.resolveContract(day.tradeDate);
+        day.contract = resolved.contract;
+        day.instrument = this.state.config.INSTRUMENT;
+        day.currentPrice = resolved.ltp;
+        day.lastPriceAt = new Date().toISOString();
+        day.priceSource = 'REST';
+        this.subscribeContract(resolved.contract.token);
+        await this.persistDay(day.status);
+        this.emitState();
+        return true;
+    }
+
+    private async resolveContract(tradeDate: string): Promise<{
+        contract: NonNullable<CrudeDay['contract']>;
+        ltp: number;
+    }> {
         const instrument = this.state.config.INSTRUMENT;
         let results = await shoonya.searchScrip('MCX', instrument) as CrudeContract[];
         if (!Array.isArray(results) || results.length === 0) {
@@ -750,7 +778,10 @@ class CrudeOilBreakoutEngine {
         }
         await this.log(tradeDate, 'info',
             `Selected active ${instrument} future ${selected.tsym}, expiry ${expiry}, lot size ${lotSize}`);
-        return { token, symbol: String(selected.tsym), expiry, lotSize };
+        return {
+            contract: { token, symbol: String(selected.tsym), expiry, lotSize },
+            ltp: Number(quote.lp)
+        };
     }
 
     private async initiateTrade(day: CrudeDay, direction: BreakoutDirection, triggerPrice: number): Promise<void> {
@@ -884,6 +915,7 @@ class CrudeOilBreakoutEngine {
         );
         day.currentPrice = limitQuote.ltp;
         day.lastPriceAt = new Date().toISOString();
+        day.priceSource = 'REST';
         day.entryOrder!.price = limitQuote.price;
         order.prc = limitQuote.price;
         const [marginResponse, limitsResponse]: any[] = await Promise.all([
@@ -1281,6 +1313,7 @@ class CrudeOilBreakoutEngine {
         order.lastModifyAt = Date.now();
         day.currentPrice = quote.ltp;
         day.lastPriceAt = new Date().toISOString();
+        day.priceSource = 'REST';
         await this.persistDay(day.status);
         await this.log(day.tradeDate, 'info',
             `Modified pending Crude entry ${order.orderId} to ₹${quote.price.toFixed(2)} using fresh Shoonya LTP ₹${quote.ltp.toFixed(2)}`);
@@ -1386,6 +1419,7 @@ class CrudeOilBreakoutEngine {
         }
         day.currentPrice = price;
         day.lastPriceAt = new Date().toISOString();
+        day.priceSource = 'REST';
         this.updatePnl(day);
         await this.persistDay(day.status);
     }
@@ -1433,6 +1467,7 @@ class CrudeOilBreakoutEngine {
             }
             day.currentPrice = price;
             day.lastPriceAt = new Date().toISOString();
+            day.priceSource = 'REST';
             day.exitPrice = price;
             day.exitedQuantity = day.openedQuantity;
             day.openQuantity = 0;

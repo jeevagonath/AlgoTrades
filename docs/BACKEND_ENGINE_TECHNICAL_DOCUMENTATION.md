@@ -752,7 +752,7 @@ The Shoonya WebSocket is normally permitted only:
 
 It is not active on weekends or from 4:00 PM onward.
 
-The Crude breakout engine can opt into an extended session through a provider registered with `shoonya.service.ts`. This extension is active only while the Crude engine is enabled or reconciling/managing an initiated trade, and only within its configured trading day and session hours. With the Crude engine disabled and no pending/open trade, the existing weekday 9:00 AM–4:00 PM rule remains in effect.
+The Crude breakout engine opts into its configured MCX session through a provider registered with `shoonya.service.ts`, including while the strategy is disabled so the workspace can show a read-only live price. Outside that configured session, and when no other strategy requires the connection, the existing weekday 9:00 AM–4:00 PM rule remains in effect.
 
 ### 13.2 9 AM Start
 
@@ -2011,7 +2011,7 @@ Apply `backend/supabase/migrations/20261221_add_crude_oil_breakout.sql` before u
 
 The workspace provides the instrument (`CRUDEOIL` or `CRUDEOILM`), lots, execution mode, maximum monetary risk, target/stop multipliers, session hours and square-off time. The 17:00–18:00 IST reference candle is fixed. Defaults are 09:15–23:30 IST session hours with square-off at 23:30 IST. Settings are locked for the day once its reference candle has been confirmed, preventing contract/risk settings from changing after levels are established. Only one trade may be initiated per day.
 
-The engine uses the nearest unexpired MCX futures contract returned by Shoonya, verifies its quote/security information and lot size, then reads the completed 60-minute candle after 18:01 IST. A breakout requires an observed crossing from the reference range; starting with the price already beyond a boundary is not an entry. SL and target levels are derived from the actual entry fill price. The risk cap is checked before entry; LIVE mode also checks margin and existing position state. A live entry uses the Shoonya quote plus one point for BUY, or minus one point for SELL, rounded to the contract tick; an unfilled entry is modified in place from fresh quotes rather than duplicated.
+The engine resolves and streams the nearest unexpired MCX futures contract returned by Shoonya during the configured MCX session, and displays its LTP and expiry even when trading is disabled. It verifies quote/security information and lot size, then reads the completed 60-minute candle after 18:01 IST. A breakout requires an observed crossing from the reference range; starting with the price already beyond a boundary is not an entry. SL and target levels are derived from the actual entry fill price. The risk cap is checked before entry; LIVE mode also checks margin and existing position state. A live entry uses the Shoonya quote plus one point for BUY, or minus one point for SELL, rounded to the contract tick; an unfilled entry is modified in place from fresh quotes rather than duplicated.
 
 MCX holiday and exceptional-session dates are not automatically retrieved. Configure `SESSION_OVERRIDES` in the workspace as a JSON object keyed by date, for example:
 
@@ -2037,7 +2037,7 @@ Confirm these dates and hours against the applicable MCX schedule. The example d
 
 - VIRTUAL mode simulates entry at the observed breakout price and uses live Shoonya prices to manage SL, target and square-off; it submits no broker orders.
 - LIVE mode uses MCX MIS (`I`) LMT entry orders, plus separate SL-LMT stop and LMT target orders sized to the broker-confirmed open quantity. A stop trigger leads to an automatic LMT square-off repriced from the current quote. When one exit fills, the engine cancels other working orders and reconciles fills and PositionBook before replacing protection for any residual quantity.
-- The engine subscribes to the selected MCX token and opts into the shared WebSocket only during its enabled/open-position session. Existing strategy signal and position-management logic is unchanged.
+- The engine resolves the nearest unexpired contract and streams its MCX price before the reference candle; the feed remains read-only when the strategy is disabled. The shared WebSocket is kept open during the configured MCX session for this display. Existing strategy signal and position-management logic is unchanged.
 - Square-off is requested at the configured date-specific or default time. If Shoonya is disconnected, the quote is stale, or broker position/fill reconciliation is unresolved, the engine records an error and requires operator verification; it cannot guarantee a broker-side exit in those failure cases.
 - Shoonya's documented Place Order API supports LMT/SL-LMT and does not support bracket/OCO orders. The engine therefore manages stop/target cancellation client-side; this is not atomic. An explicitly rejected stop triggers an automatic LMT close attempt, but simultaneous fills, network interruption, an unknown acknowledgement, or an unfilled LMT can still leave risk or require operator intervention. Test broker-specific MCX product, tick-size and order-update behavior in paper/safe conditions before LIVE. Exchange holidays and exceptional hours must be set using the session overrides.
 

@@ -52,6 +52,7 @@ interface CrudeDay {
     target: number;
     currentPrice: number;
     lastPriceAt: string;
+    priceSource?: 'WEBSOCKET' | 'REST' | null;
     entryOrder: { status: string; orderId?: string } | null;
     exitPrice: number;
     exitReason: string;
@@ -154,6 +155,11 @@ export function CrudeBreakoutWorkspace() {
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState('');
     const day = engine?.day || null;
+    const quoteAge = day?.lastPriceAt ? Date.now() - Date.parse(day.lastPriceAt) : Number.POSITIVE_INFINITY;
+    const quoteIsLive = day?.priceSource === 'WEBSOCKET'
+        && Number.isFinite(quoteAge)
+        && quoteAge >= 0
+        && quoteAge <= 30_000;
     const configLocked = Boolean(day?.reference
         || (day?.tradeInitiated && ['ENTERING', 'ACTIVE', 'EXITING'].includes(day.status)));
     const tradingHistory = useMemo(
@@ -189,10 +195,18 @@ export function CrudeBreakoutWorkspace() {
             setConfig(state.config);
             setOverrideText(JSON.stringify(state.config.SESSION_OVERRIDES || {}, null, 2));
         };
-        const handlePrice = (update: { tradeDate: string; ltp: number }) => {
+        const handlePrice = (update: { tradeDate: string; ltp: number; updatedAt?: string }) => {
             setEngine(current => {
                 if (!current?.day || current.day.tradeDate !== update.tradeDate) return current;
-                return { ...current, day: { ...current.day, currentPrice: update.ltp } };
+                return {
+                    ...current,
+                    day: {
+                        ...current.day,
+                        currentPrice: update.ltp,
+                        lastPriceAt: update.updatedAt || current.day.lastPriceAt,
+                        priceSource: 'WEBSOCKET'
+                    }
+                };
             });
         };
         const handleLog = (log: StrategyLog) => setLogs(current => [{
@@ -304,6 +318,39 @@ export function CrudeBreakoutWorkspace() {
                         </span>
                     </div>
                 </div>
+                <div className="min-w-56 rounded-xl border border-border bg-background px-5 py-4">
+                    <div className="flex items-center justify-between gap-3">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                            Shoonya MCX live price
+                        </span>
+                        <span className={`rounded-full px-2 py-1 text-[10px] font-black ${quoteIsLive
+                            ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+                            : 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'}`}>
+                            {quoteIsLive ? 'LIVE' : day?.currentPrice
+                                ? day.priceSource === 'WEBSOCKET' ? 'STALE' : 'LAST QUOTE'
+                                : 'WAITING'}
+                        </span>
+                    </div>
+                    <div className="mt-1 text-3xl font-black tabular-nums text-foreground">
+                        {day?.currentPrice ? money(day.currentPrice) : '—'}
+                    </div>
+                    <div className="mt-1 text-xs text-slate-500">
+                        {day?.contract
+                            ? `${day.contract.symbol} · expires ${day.contract.expiry}`
+                            : `${config.INSTRUMENT} · resolving nearest unexpired future`}
+                    </div>
+                    <div className="mt-1 text-[10px] text-slate-500">
+                        {day?.lastPriceAt
+                            ? `Last update ${new Date(day.lastPriceAt).toLocaleTimeString('en-IN', {
+                                timeZone: 'Asia/Kolkata',
+                                hour12: false
+                            })} IST`
+                            : 'Waiting for an MCX quote'}
+                    </div>
+                    <div className="mt-1 text-[10px] text-slate-500">
+                        Price display is read-only; trading can remain disabled.
+                    </div>
+                </div>
                 <div className="flex flex-wrap gap-2">
                     {day?.tradeInitiated && day.openQuantity > 0 && (
                         <button
@@ -344,14 +391,14 @@ export function CrudeBreakoutWorkspace() {
 
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                 <Metric label="Status" value={loading ? 'Loading…' : engine?.status || 'Unavailable'} />
-                <Metric label="Instrument / active future" value={`${day?.instrument || config.INSTRUMENT} · ${day?.contract?.symbol || 'Resolving after 18:00'}`} />
+                <Metric label="Instrument / active future" value={`${day?.instrument || config.INSTRUMENT} · ${day?.contract?.symbol || 'Resolving nearest unexpired future'}`} />
                 <Metric label="Reference high / low" value={day?.reference ? `${day.reference.high} / ${day.reference.low}` : 'Pending 17:00–18:00 candle'} />
                 <Metric label="Reference range" value={day?.reference ? `${day.reference.range} points` : '—'} />
                 <Metric label="Breakout / direction" value={`${day?.breakoutStatus || 'Waiting for reference'}${day?.direction ? ` · ${day.direction}` : ''}`} />
                 <Metric label="Entry / stop / target" value={day?.entryPrice
                     ? `${day.direction} ${day.entryPrice.toFixed(2)} / ${day.stopLoss.toFixed(2)} / ${day.target.toFixed(2)}`
                     : '—'} />
-                <Metric label="Market price / open quantity" value={`${day?.currentPrice ? day.currentPrice.toFixed(2) : '—'} / ${day?.openQuantity || 0}`} />
+                <Metric label="MCX LTP / open quantity" value={`${day?.currentPrice ? day.currentPrice.toFixed(2) : '—'} / ${day?.openQuantity || 0}`} />
                 <Metric label="Unrealized P&L" value={money(day?.unrealizedPnl)} tone={pnlTone(day?.unrealizedPnl || 0)} />
                 <Metric label="Realized P&L" value={money(day?.realizedPnl)} tone={pnlTone(day?.realizedPnl || 0)} />
                 <Metric label="Estimated stop risk" value={money(day?.estimatedRisk)} />
@@ -383,7 +430,7 @@ export function CrudeBreakoutWorkspace() {
                                 {day.error && <p className="sm:col-span-2 text-sm font-semibold text-rose-600">{day.error}</p>}
                             </div>
                         ) : (
-                            <p className="p-5 text-sm text-slate-500">The engine will resolve the active Shoonya futures contract and confirm the reference candle after 18:00 IST.</p>
+                            <p className="p-5 text-sm text-slate-500">The engine will resolve and stream the nearest unexpired Shoonya MCX future independently of the 17:00–18:00 IST reference candle.</p>
                         )}
                     </div>
 
