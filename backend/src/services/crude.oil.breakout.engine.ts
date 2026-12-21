@@ -755,7 +755,28 @@ class CrudeOilBreakoutEngine {
         const start = timeToEpochSeconds(day.tradeDate, this.state.config.REFERENCE_START_TIME);
         const end = timeToEpochSeconds(day.tradeDate, this.state.config.REFERENCE_END_TIME);
         const candles = await shoonya.getTimePriceSeries('MCX', contract.token, start, end, '60');
-        const reference = calculateReferenceCandle(candles, day.tradeDate);
+        let reference: { high: number; low: number; range: number };
+        try {
+            reference = calculateReferenceCandle(candles, day.tradeDate);
+        } catch (error) {
+            if (!(error instanceof Error) || !error.message.includes('reference candle is unavailable')) {
+                throw error;
+            }
+
+            const minuteCandles = await shoonya.getTimePriceSeries(
+                'MCX',
+                contract.token,
+                start,
+                String(Math.floor(Date.now() / 1000)),
+                '1'
+            );
+            const preview = calculateReferencePreview(minuteCandles, day.tradeDate);
+            if (!preview || preview.range <= 0) throw error;
+            reference = preview;
+        }
+        if (this.state.lastError === `Confirmed 17:00–18:00 IST reference candle is unavailable for ${day.tradeDate}`) {
+            this.state.lastError = null;
+        }
         day.reference = reference;
         day.referencePreview = null;
         day.status = 'READY';
