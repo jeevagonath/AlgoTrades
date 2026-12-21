@@ -12,6 +12,7 @@ import { PositionDetailsModal } from '@/components/PositionDetailsModal';
 import { OptionChain } from '@/components/OptionChain';
 import { IndicesWidget } from '@/components/IndicesWidget';
 import { NiftyWeeklyWorkspace } from '@/components/NiftyWeeklyWorkspace';
+import { CrudeBreakoutWorkspace } from '@/components/CrudeBreakoutWorkspace';
 import { useTheme } from '@/hooks/useTheme';
 import { Sun, Moon } from 'lucide-react';
 import APITester from './APITester';
@@ -362,7 +363,7 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
     const [isExpiryDay, setIsExpiryDay] = useState(false);
 
     const [activeTab, setActiveTab] = useState<'positions' | 'orders' | 'logs' | 'alerts' | 'pnl' | 'api' | 'option-chain'>('positions');
-    const [selectedInstrument, setSelectedInstrument] = useState<'NIFTY' | 'NIFTY_FUTURES'>('NIFTY');
+    const [selectedInstrument, setSelectedInstrument] = useState<'NIFTY' | 'NIFTY_FUTURES' | 'CRUDE_BREAKOUT'>('NIFTY');
     const [showMobileNav, setShowMobileNav] = useState(false);
     const [isOverviewExpanded, setIsOverviewExpanded] = useState(false);
     const [isWideOverview, setIsWideOverview] = useState(() =>
@@ -433,7 +434,7 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
         return () => mediaQuery.removeEventListener('change', updateWideLayout);
     }, []);
 
-    const handleInstrumentChange = (instrument: 'NIFTY' | 'NIFTY_FUTURES') => {
+    const handleInstrumentChange = (instrument: 'NIFTY' | 'NIFTY_FUTURES' | 'CRUDE_BREAKOUT') => {
         setSelectedInstrument(instrument);
         setShowMobileNav(false);
         setIsOverviewExpanded(false);
@@ -1346,6 +1347,18 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                         >
                             NIFTY Futures
                         </button>
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected={selectedInstrument === 'CRUDE_BREAKOUT'}
+                            onClick={() => handleInstrumentChange('CRUDE_BREAKOUT')}
+                            className={`px-5 py-2 rounded-lg text-xs font-bold transition-colors ${selectedInstrument === 'CRUDE_BREAKOUT'
+                                ? 'bg-blue-600 text-white shadow-sm'
+                                : 'text-slate-500 dark:text-slate-400 hover:text-foreground hover:bg-card'
+                                }`}
+                        >
+                            Crude 5–6 PM
+                        </button>
                     </div>
                 </div>
 
@@ -1968,8 +1981,10 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                     </div>
                 </div>
                     </div>
-                ) : (
+                ) : selectedInstrument === 'NIFTY_FUTURES' ? (
                     <NiftyWeeklyWorkspace />
+                ) : (
+                    <CrudeBreakoutWorkspace />
                 )}
             </main >
 

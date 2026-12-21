@@ -82,6 +82,9 @@ Relevant sources:
 | Module | Main responsibility |
 |---|---|
 | `strategy.engine.ts` | Core strategy state machine, schedulers, entry, exit, P&L, adjustments, re-entry and trade lifecycle |
+| `nifty.weekly.engine.ts` | Isolated NIFTY monthly futures + weekly PE strategy |
+| `crude.oil.breakout.engine.ts` | Isolated CRUDEOIL/CRUDEOILM evening breakout strategy |
+| `crude.oil.breakout.strategy.ts` | Crude contract, reference candle, crossing, risk and P&L helpers |
 | `shoonya.service.ts` | Shoonya authentication, session restoration, REST calls, market WebSocket lifecycle and subscriptions |
 | `nse.service.ts` | NSE browser-like session warm-up, expiry cache, option chain and spot retrieval |
 | `supabase.service.ts` | Supabase database operations and real-time event emission through Socket.IO |
@@ -100,7 +103,7 @@ On server startup:
 
 1. Fastify is created and the timezone is set to `Asia/Kolkata`.
 2. CORS is registered for all origins and standard HTTP methods.
-3. Authentication, strategy, analytics and proxy routes are registered.
+3. Authentication, strategy, analytics, proxy, NIFTY weekly and Crude breakout routes are registered.
 4. Fastify starts listening on port `3001`, or `PORT` if configured.
 5. The server attempts to detect its public outbound IP through `api.ipify.org` and caches it.
 6. Socket.IO starts and is attached to the Fastify HTTP server.
@@ -109,6 +112,7 @@ On server startup:
 9. The strategy engine loads the saved Supabase state and positions.
 10. The Shoonya service attempts to restore its broker session.
 11. The strategy engine initializes or refreshes its schedulers.
+12. The isolated NIFTY weekly and Crude breakout engines load their own configuration and recover their own state.
 
 If startup fails, Fastify logs the error and the process exits with status `1`.
 
@@ -448,19 +452,18 @@ The wrapper supports:
 
 ### 9.1 Broker Order Format
 
-Entry orders use:
+Existing NIFTY live strategy entry, adjustment and exit orders use:
 
 - Exchange: `NFO`
 - Product: `M`
 - Quantity: leg quantity
-- Price: `0`
-- Trigger price: `0`
-- Price type: `MKT`
+- Price type: `LMT`
+- Price: fresh Shoonya LTP plus ₹0.20 for BUY, or minus ₹0.20 for SELL, rounded to the quote's tick size
 - Retention: `DAY`
 - Source: `API`
 - Remark: `STRATEGY_ENTRY`, or `EXIT_...`, or test-specific remarks
 
-The return value is checked for `stat === 'Ok'`. A successful fill provides `norenordno` and can provide `avgprc`.
+The return value is checked for `stat === 'Ok'`. A successful placement provides `norenordno`; actual execution prices are reconciled from broker fills. Virtual orders are unchanged.
 
 ### 9.2 Fill Price Handling
 
@@ -741,13 +744,15 @@ It is separate from the cron schedulers.
 
 ### 13.1 Market-Hours Rule
 
-The Shoonya WebSocket is permitted only:
+The Shoonya WebSocket is normally permitted only:
 
 - Monday through Friday.
 - IST 9:00 AM inclusive.
 - IST before 4:00 PM.
 
 It is not active on weekends or from 4:00 PM onward.
+
+The Crude breakout engine can opt into an extended session through a provider registered with `shoonya.service.ts`. This extension is active only while the Crude engine is enabled or reconciling/managing an initiated trade, and only within its configured trading day and session hours. With the Crude engine disabled and no pending/open trade, the existing weekday 9:00 AM–4:00 PM rule remains in effect.
 
 ### 13.2 9 AM Start
 
@@ -1622,6 +1627,8 @@ Base prefixes:
 - `/api/auth`
 - `/api/strategy`
 - `/api/analytics`
+- `/api/nifty-weekly`
+- `/api/crude-breakout`
 - `/api/proxy`
 
 ### 25.1 System
@@ -1706,6 +1713,18 @@ Fastify uses a global 500 handler:
 ```
 
 Route-specific handlers usually return local status 400, 401, 409 or 500 responses instead of the global handler.
+
+### 25.7 Crude Breakout
+
+| Method | Path | Function |
+|---|---|---|
+| GET | `/api/crude-breakout/state` | Engine status, daily reference, position, configuration and errors |
+| GET | `/api/crude-breakout/logs` | Strategy-specific audit log |
+| GET | `/api/crude-breakout/history` | Recent reference days and trades |
+| PUT | `/api/crude-breakout/config` | Update settings before the current day's reference candle is locked |
+| POST | `/api/crude-breakout/enable` | Arm the strategy |
+| POST | `/api/crude-breakout/disable` | Prevent new entries while continuing to manage an open position |
+| POST | `/api/crude-breakout/exit` | Request manual exit of an open position |
 
 ---
 
@@ -1979,3 +1998,49 @@ Apply `backend/supabase/migrations/20261216_add_nifty_weekly_strategy.sql` befor
 The API is isolated under `/api/nifty-weekly`: `GET /state`, `GET /logs`, `GET /runs`, `PUT /config`, `POST /enable`, `POST /manual-virtual-entry`, `POST /disable` and `POST /exit`.
 
 The dashboard charge calculation uses the application's current estimated NFO fee schedule; exchange/broker rates can change. Confirm the rate assumptions with the broker before relying on fee-adjusted thresholds.
+
+---
+
+## 33. Isolated CRUDEOIL 5 PM Breakout Engine
+
+`CRUDE_OIL_5PM_BREAKOUT` is a separate strategy workspace and execution engine. It does not read or write the legacy NIFTY strategy state, positions, order book or logs. It has separate `crude_oil_breakout_*` persistence tables, its own logs/history and the `/api/crude-breakout` API.
+
+### 33.1 Setup and configuration
+
+Apply `backend/supabase/migrations/20261221_add_crude_oil_breakout.sql` before using the engine. Then open the **Crude Breakout** workspace in the dashboard. The initial mode is `VIRTUAL`; a Shoonya login is required for live prices in either mode.
+
+The workspace provides the instrument (`CRUDEOIL` or `CRUDEOILM`), lots, execution mode, maximum monetary risk, target/stop multipliers, session hours and square-off time. The 17:00–18:00 IST reference candle is fixed. Defaults are 09:15–23:30 IST session hours with square-off at 23:30 IST. Settings are locked for the day once its reference candle has been confirmed, preventing contract/risk settings from changing after levels are established. Only one trade may be initiated per day.
+
+The engine uses the nearest unexpired MCX futures contract returned by Shoonya, verifies its quote/security information and lot size, then reads the completed 60-minute candle after 18:01 IST. A breakout requires an observed crossing from the reference range; starting with the price already beyond a boundary is not an entry. SL and target levels are derived from the actual entry fill price. The risk cap is checked before entry; LIVE mode also checks margin and existing position state. A live entry uses the Shoonya quote plus one point for BUY, or minus one point for SELL, rounded to the contract tick; an unfilled entry is modified in place from fresh quotes rather than duplicated.
+
+MCX holiday and exceptional-session dates are not automatically retrieved. Configure `SESSION_OVERRIDES` in the workspace as a JSON object keyed by date, for example:
+
+```json
+{
+  "2026-12-25": {
+    "isTradingDay": false,
+    "openTime": "09:15",
+    "closeTime": "23:30"
+  },
+  "2026-12-31": {
+    "isTradingDay": true,
+    "openTime": "09:15",
+    "closeTime": "21:00",
+    "squareOffTime": "20:30"
+  }
+}
+```
+
+Confirm these dates and hours against the applicable MCX schedule. The example dates are illustrative only.
+
+### 33.2 Orders, recovery and operational limitations
+
+- VIRTUAL mode simulates entry at the observed breakout price and uses live Shoonya prices to manage SL, target and square-off; it submits no broker orders.
+- LIVE mode uses MCX MIS (`I`) LMT entry orders, plus separate SL-LMT stop and LMT target orders sized to the broker-confirmed open quantity. A stop trigger leads to an automatic LMT square-off repriced from the current quote. When one exit fills, the engine cancels other working orders and reconciles fills and PositionBook before replacing protection for any residual quantity.
+- The engine subscribes to the selected MCX token and opts into the shared WebSocket only during its enabled/open-position session. Existing strategy signal and position-management logic is unchanged.
+- Square-off is requested at the configured date-specific or default time. If Shoonya is disconnected, the quote is stale, or broker position/fill reconciliation is unresolved, the engine records an error and requires operator verification; it cannot guarantee a broker-side exit in those failure cases.
+- Shoonya's documented Place Order API supports LMT/SL-LMT and does not support bracket/OCO orders. The engine therefore manages stop/target cancellation client-side; this is not atomic. An explicitly rejected stop triggers an automatic LMT close attempt, but simultaneous fills, network interruption, an unknown acknowledgement, or an unfilled LMT can still leave risk or require operator intervention. Test broker-specific MCX product, tick-size and order-update behavior in paper/safe conditions before LIVE. Exchange holidays and exceptional hours must be set using the session overrides.
+
+Existing strategy LIVE LMT order pricing also uses fresh Shoonya quotes with a directional ₹0.20 offset (BUY +₹0.20, SELL −₹0.20), rounded by the quote tick size; strategy signals and virtual trades are unchanged.
+
+The dashboard displays the strategy state, active contract, reference levels, breakout, entry/SL/target, live price, P&L, order status and trade history. Use the strategy-specific log view for reference calculations, order events, exits and errors.

@@ -1534,6 +1534,14 @@ class StrategyEngine {
         } else {
             // Real order execution
             try {
+                const transactionType = orderParams.buy_or_sell as 'B' | 'S';
+                const limitQuote = await shoonya.getMarketableLimitPrice(
+                    orderParams.exchange,
+                    leg.token,
+                    transactionType,
+                    0.2
+                );
+                orderParams.price = limitQuote.price.toFixed(2);
                 // Now using updated orderParams with correct keys for wrapper
                 const result: any = await shoonya.placeOrder(orderParams);
 
@@ -1989,19 +1997,19 @@ class StrategyEngine {
                 const exitSide = leg.side === 'BUY' ? 'SELL' : 'BUY';
                 if (!this.state.isVirtual) {
                     try {
-                        const limitPriceValue = (leg.ltp && leg.ltp > 0)
-                            ? leg.ltp
-                            : leg.entryPrice;
-                        if (!limitPriceValue || limitPriceValue <= 0) {
-                            throw new Error(`Cannot exit ${leg.symbol}: no valid positive limit price available`);
-                        }
+                        const limitQuote = await shoonya.getMarketableLimitPrice(
+                            'NFO',
+                            leg.token,
+                            exitSide === 'BUY' ? 'B' : 'S',
+                            0.2
+                        );
 
                         const exitOrder = {
                             exchange: 'NFO',
                             tradingsymbol: leg.symbol,
                             quantity: leg.quantity.toString(),
                             discloseqty: '0',
-                            price: limitPriceValue.toFixed(2),
+                            price: limitQuote.price.toFixed(2),
                             product_type: 'M',
                             buy_or_sell: exitSide === 'BUY' ? 'B' : 'S',
                             price_type: 'LMT',

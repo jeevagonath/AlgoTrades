@@ -902,12 +902,18 @@ class NiftyWeeklyEngine {
                 } else {
                     entryOrder.status = 'UNKNOWN';
                     await this.persistRun(run, 'ENTERING');
+                    const limitQuote = await shoonya.getMarketableLimitPrice(
+                        'NFO',
+                        position.token,
+                        'B',
+                        0.2
+                    );
                     const orderParams = {
                         exchange: 'NFO',
                         tradingsymbol: position.symbol,
                         quantity: String(position.requestedQuantity),
                         discloseqty: '0',
-                        price: position.ltp.toFixed(2),
+                        price: limitQuote.price.toFixed(2),
                         product_type: 'M',
                         buy_or_sell: 'B',
                         price_type: 'LMT',
@@ -1400,15 +1406,21 @@ class NiftyWeeklyEngine {
             position.exitOrders.push(exitOrder);
             await this.persistRun(run, 'EXITING');
 
+            const limitQuote = await shoonya.getMarketableLimitPrice(
+                'NFO',
+                position.token,
+                'S',
+                0.2
+            );
             const result: any = await shoonya.placeOrder({
                 exchange: 'NFO',
                 tradingsymbol: position.symbol,
                 quantity: String(exitOrder.quantity),
                 discloseqty: '0',
-                price: '0',
+                price: limitQuote.price.toFixed(2),
                 product_type: 'M',
                 buy_or_sell: 'S',
-                price_type: 'MKT',
+                price_type: 'LMT',
                 retention: 'DAY',
                 remarks: exitOrder.tag
             });

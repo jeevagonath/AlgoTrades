@@ -1,4 +1,5 @@
 import { socketService } from './socket.service';
+import { getDirectionalLimitPrice } from './order.pricing';
 
 const Api = require('../lib/RestApi');
 import { db } from './supabase.service';
@@ -18,6 +19,7 @@ class ShoonyaService {
     private reconnectTimer: NodeJS.Timeout | null = null;
     private reconnectDelay: number = 1000;
     private intentionalStop: boolean = false;
+    private extendedMarketSessionProvider: (() => boolean) | null = null;
 
     constructor() {
         this.api = new Api({});
@@ -229,6 +231,10 @@ class ShoonyaService {
     }
 
     private stopWebSocketAt4pm() {
+        if (this.extendedMarketSessionProvider?.()) {
+            console.log('[Shoonya] Keeping WebSocket open for an enabled extended-hours strategy.');
+            return;
+        }
         console.log('[Shoonya] Auto-stopping WebSocket at 4pm (weekdays).');
         this.stopWebSocket();
     }
@@ -303,9 +309,25 @@ class ShoonyaService {
     private shouldRunMarketWebSocket(): boolean {
         if (this.intentionalStop) return false;
         const now = this.getIndiaNowParts();
-        if (!['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].includes(now.weekday)) return false;
         const minutes = now.hour * 60 + now.minute;
-        return minutes >= (9 * 60) && minutes < (16 * 60);
+        const regularWeekdaySession = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].includes(now.weekday)
+            && minutes >= (9 * 60)
+            && minutes < (16 * 60);
+        return regularWeekdaySession
+            || Boolean(this.extendedMarketSessionProvider?.());
+    }
+
+    setExtendedMarketSessionProvider(provider: (() => boolean) | null): void {
+        this.extendedMarketSessionProvider = provider;
+    }
+
+    async ensureMarketWebSocket(): Promise<void> {
+        this.intentionalStop = false;
+        if (this.shouldRunMarketWebSocket()) {
+            await this.startWebSocket();
+        } else if (this.wsStarted || this.wsConnecting) {
+            this.stopWebSocket();
+        }
     }
 
     private getNextIndiaTime(hour: number, minute: number = 0): Date {
@@ -382,6 +404,29 @@ class ShoonyaService {
         });
     }
 
+    async getMarketableLimitPrice(
+        exchange: string,
+        token: string,
+        transactionType: 'B' | 'S',
+        offset: number
+    ): Promise<{ price: number; ltp: number; tickSize: number }> {
+        if (!Number.isFinite(offset) || offset < 0) {
+            throw new Error('LMT price offset must be a non-negative finite number');
+        }
+        const quote: any = await this.getQuotes(exchange, token);
+        const ltp = Number(quote?.lp);
+        const tickSize = Number(quote?.ti);
+        if (quote?.stat !== 'Ok' || !Number.isFinite(ltp) || ltp <= 0
+            || !Number.isFinite(tickSize) || tickSize <= 0) {
+            throw new Error(`Shoonya returned an invalid ${exchange} quote or tick size for token ${token}`);
+        }
+        const price = getDirectionalLimitPrice(ltp, offset, tickSize, transactionType);
+        if (!Number.isFinite(price) || price <= 0) {
+            throw new Error(`Shoonya LMT price for ${exchange} token ${token} is invalid`);
+        }
+        return { price, ltp, tickSize };
+    }
+
     async getSecurityInfo(exchange: string, token: string) {
         return new Promise((resolve, reject) => {
             this.api.get_security_info(exchange, token)
@@ -394,6 +439,23 @@ class ShoonyaService {
                 })
                 .catch(reject);
         });
+    }
+
+    async getTimePriceSeries(exchange: string, token: string, starttime: string, endtime: string, interval: string) {
+        if (!this.api.get_time_price_series) {
+            throw new Error('Shoonya TPSeries API is unavailable');
+        }
+        const result = await this.api.get_time_price_series({
+            exchange,
+            token,
+            starttime,
+            endtime,
+            interval
+        });
+        if (!Array.isArray(result)) {
+            throw new Error(result?.emsg || 'Shoonya returned an invalid TPSeries response');
+        }
+        return result;
     }
 
     startWebSocket(onTick?: (tick: any) => void, onOrder?: (order: any) => void) {
@@ -576,6 +638,31 @@ class ShoonyaService {
         return result;
     }
 
+    async modifyOrder(order: {
+        orderId: string;
+        exchange: string;
+        tradingSymbol: string;
+        quantity: number;
+        price: number;
+        priceType: 'LMT' | 'SL-LMT';
+        triggerPrice?: number;
+    }) {
+        if (!this.api.modify_order) throw new Error('Shoonya ModifyOrder API is unavailable');
+        const result = await this.api.modify_order({
+            orderno: order.orderId,
+            exchange: order.exchange,
+            tradingsymbol: order.tradingSymbol,
+            newquantity: order.quantity,
+            newprice_type: order.priceType,
+            newprice: order.price,
+            newtrigger_price: order.triggerPrice
+        });
+        if (!result || result.stat !== 'Ok') {
+            throw new Error(result?.emsg || `Shoonya did not modify order ${order.orderId}`);
+        }
+        return result;
+    }
+
     getSessionDetails() {
         return this.session;
     }
@@ -626,6 +713,20 @@ class ShoonyaService {
             throw new Error(result.find((row: any) => row?.stat === 'Not_Ok')?.emsg || 'Shoonya TradeBook request failed');
         }
 
+        return result;
+    }
+
+    async getPositionsStrict(): Promise<any[]> {
+        if (!this.api.get_positions) {
+            throw new Error('Shoonya PositionBook API is unavailable');
+        }
+        const result = await this.api.get_positions();
+        if (!Array.isArray(result)) {
+            throw new Error(result?.emsg || 'Shoonya returned an invalid PositionBook response');
+        }
+        if (result.some((row: any) => row?.stat === 'Not_Ok')) {
+            throw new Error(result.find((row: any) => row?.stat === 'Not_Ok')?.emsg || 'Shoonya PositionBook request failed');
+        }
         return result;
     }
 

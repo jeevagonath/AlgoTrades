@@ -219,6 +219,130 @@ export const db = {
         return data || [];
     },
 
+    async getCrudeBreakoutConfig() {
+        const { data, error } = await supabase
+            .from('crude_oil_breakout_config')
+            .select('enabled, config')
+            .eq('id', 'default')
+            .maybeSingle();
+        if (error) throw new Error(`Could not load Crude breakout config: ${error.message}`);
+        return data;
+    },
+
+    async saveCrudeBreakoutConfig(enabled: boolean, config: object) {
+        const { data, error } = await supabase
+            .from('crude_oil_breakout_config')
+            .upsert({
+                id: 'default',
+                enabled,
+                config,
+                updated_at: new Date().toISOString()
+            })
+            .select('enabled, config')
+            .single();
+        if (error) throw new Error(`Could not save Crude breakout config: ${error.message}`);
+        return data;
+    },
+
+    async getCrudeBreakoutDay(tradeDate: string) {
+        const { data, error } = await supabase
+            .from('crude_oil_breakout_days')
+            .select('trade_date, status, trade_initiated, data')
+            .eq('trade_date', tradeDate)
+            .maybeSingle();
+        if (error) throw new Error(`Could not load Crude breakout day ${tradeDate}: ${error.message}`);
+        return data;
+    },
+
+    async getActiveCrudeBreakoutDay() {
+        const { data, error } = await supabase
+            .from('crude_oil_breakout_days')
+            .select('trade_date, status, trade_initiated, data')
+            .in('status', ['ENTERING', 'ACTIVE', 'EXITING'])
+            .order('trade_date', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+        if (error) throw new Error(`Could not load active Crude breakout trade: ${error.message}`);
+        return data;
+    },
+
+    async createCrudeBreakoutDay(tradeDate: string, status: string, data: object) {
+        const { data: row, error } = await supabase
+            .from('crude_oil_breakout_days')
+            .insert({
+                trade_date: tradeDate,
+                status,
+                trade_initiated: false,
+                data,
+                updated_at: new Date().toISOString()
+            })
+            .select('trade_date, status, trade_initiated, data')
+            .single();
+        if (error?.code === '23505') return null;
+        if (error) throw new Error(`Could not create Crude breakout day: ${error.message}`);
+        return row;
+    },
+
+    async claimCrudeBreakoutTrade(tradeDate: string, status: string, data: object) {
+        const { data: row, error } = await supabase
+            .from('crude_oil_breakout_days')
+            .update({
+                status,
+                trade_initiated: true,
+                data,
+                updated_at: new Date().toISOString()
+            })
+            .eq('trade_date', tradeDate)
+            .eq('trade_initiated', false)
+            .select('trade_date, status, trade_initiated, data')
+            .maybeSingle();
+        if (error) throw new Error(`Could not claim Crude breakout trade for ${tradeDate}: ${error.message}`);
+        return row;
+    },
+
+    async updateCrudeBreakoutDay(tradeDate: string, status: string, tradeInitiated: boolean, data: object) {
+        const { data: row, error } = await supabase
+            .from('crude_oil_breakout_days')
+            .update({
+                status,
+                trade_initiated: tradeInitiated,
+                data,
+                updated_at: new Date().toISOString()
+            })
+            .eq('trade_date', tradeDate)
+            .select('trade_date, status, trade_initiated, data')
+            .single();
+        if (error) throw new Error(`Could not update Crude breakout day ${tradeDate}: ${error.message}`);
+        return row;
+    },
+
+    async getCrudeBreakoutDays(limit: number = 100) {
+        const { data, error } = await supabase
+            .from('crude_oil_breakout_days')
+            .select('trade_date, status, trade_initiated, data, updated_at')
+            .order('trade_date', { ascending: false })
+            .limit(limit);
+        if (error) throw new Error(`Could not load Crude breakout history: ${error.message}`);
+        return data || [];
+    },
+
+    async addCrudeBreakoutLog(tradeDate: string | null, level: string, message: string) {
+        const { error } = await supabase
+            .from('crude_oil_breakout_logs')
+            .insert({ trade_date: tradeDate, level, message });
+        if (error) throw new Error(`Could not save Crude breakout log: ${error.message}`);
+    },
+
+    async getCrudeBreakoutLogs(limit: number = 100) {
+        const { data, error } = await supabase
+            .from('crude_oil_breakout_logs')
+            .select('trade_date, level, message, created_at')
+            .order('created_at', { ascending: false })
+            .limit(limit);
+        if (error) throw new Error(`Could not load Crude breakout logs: ${error.message}`);
+        return data || [];
+    },
+
     async logOrder(order: any, uid?: string) {
         const { data, error } = await supabase
             .from('order_book')

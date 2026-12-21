@@ -1,0 +1,534 @@
+
+
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, Activity, Clock3, Play, Power, Save, Shield, Square } from 'lucide-react';
+import { crudeBreakoutApi } from '@/services/api.service';
+import { socketService } from '@/services/socket.service';
+
+type CrudeInstrument = 'CRUDEOIL' | 'CRUDEOILM';
+type ExecutionMode = 'VIRTUAL' | 'LIVE';
+
+interface SessionOverride {
+    isTradingDay: boolean;
+    openTime: string;
+    closeTime: string;
+    squareOffTime?: string;
+}
+
+interface CrudeConfig {
+    MODE: ExecutionMode;
+    INSTRUMENT: CrudeInstrument;
+    LOTS: number;
+    ENTRY_START_TIME: string;
+    REFERENCE_START_TIME: string;
+    REFERENCE_END_TIME: string;
+    TARGET_MULTIPLIER: number;
+    STOP_LOSS_MULTIPLIER: number;
+    MAX_TRADES_PER_DAY: number;
+    SESSION_OPEN_TIME: string;
+    SESSION_CLOSE_TIME: string;
+    SQUARE_OFF_TIME: string;
+    MAX_RISK_INR: number;
+    SESSION_OVERRIDES: Record<string, SessionOverride>;
+}
+
+interface CrudeDay {
+    tradeDate: string;
+    status: string;
+    tradeInitiated: boolean;
+    mode: ExecutionMode;
+    instrument: CrudeInstrument;
+    contract: { token: string; symbol: string; expiry: string; lotSize: number } | null;
+    reference: { high: number; low: number; range: number } | null;
+    direction: 'BUY' | 'SELL' | null;
+    breakoutStatus: string;
+    estimatedRisk: number;
+    requiredMargin: number;
+    availableMargin: number;
+    requestedQuantity: number;
+    openQuantity: number;
+    entryPrice: number;
+    stopLoss: number;
+    target: number;
+    currentPrice: number;
+    lastPriceAt: string;
+    entryOrder: { status: string; orderId?: string } | null;
+    exitPrice: number;
+    exitReason: string;
+    realizedPnl: number;
+    unrealizedPnl: number;
+    error: string | null;
+}
+
+interface CrudeEngine {
+    enabled: boolean;
+    status: string;
+    config: CrudeConfig;
+    tradeDate: string;
+    day: CrudeDay | null;
+    lastError: string | null;
+}
+
+interface CrudeHistoryRow {
+    trade_date: string;
+    status: string;
+    trade_initiated: boolean;
+    data: CrudeDay;
+}
+
+interface StrategyLog {
+    trade_date: string | null;
+    level: string;
+    message: string;
+    created_at: string;
+    createdAt?: string;
+}
+
+const INITIAL_CONFIG: CrudeConfig = {
+    MODE: 'VIRTUAL',
+    INSTRUMENT: 'CRUDEOIL',
+    LOTS: 1,
+    ENTRY_START_TIME: '18:00',
+    REFERENCE_START_TIME: '17:00',
+    REFERENCE_END_TIME: '18:00',
+    TARGET_MULTIPLIER: 2,
+    STOP_LOSS_MULTIPLIER: 1,
+    MAX_TRADES_PER_DAY: 1,
+    SESSION_OPEN_TIME: '09:15',
+    SESSION_CLOSE_TIME: '23:30',
+    SQUARE_OFF_TIME: '23:30',
+    MAX_RISK_INR: 5000,
+    SESSION_OVERRIDES: {}
+};
+
+const money = (value: number | undefined) => `₹${(Number(value) || 0).toLocaleString('en-IN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+})}`;
+
+function Metric({ label, value, tone = 'text-foreground' }: { label: string; value: string; tone?: string }) {
+    return (
+        <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">{label}</div>
+            <div className={`mt-2 break-words text-lg font-black ${tone}`}>{value}</div>
+        </div>
+    );
+}
+
+function ConfigInput({
+    label,
+    value,
+    onChange,
+    type = 'number',
+    disabled = false
+}: {
+    label: string;
+    value: string | number;
+    onChange: (value: string) => void;
+    type?: string;
+    disabled?: boolean;
+}) {
+    return (
+        <label className="space-y-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
+            {label}
+            <input
+                type={type}
+                value={value}
+                onChange={event => onChange(event.target.value)}
+                disabled={disabled}
+                min={type === 'number' ? 1 : undefined}
+                step={type === 'number' ? 'any' : undefined}
+                className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground outline-none focus:border-blue-500 disabled:opacity-50"
+            />
+        </label>
+    );
+}
+
+export function CrudeBreakoutWorkspace() {
+    const [engine, setEngine] = useState<CrudeEngine | null>(null);
+    const [config, setConfig] = useState<CrudeConfig>(INITIAL_CONFIG);
+    const [overrideText, setOverrideText] = useState('{}');
+    const [logs, setLogs] = useState<StrategyLog[]>([]);
+    const [history, setHistory] = useState<CrudeHistoryRow[]>([]);
+    const [loading, setLoading] = useState(true);
+    const [saving, setSaving] = useState(false);
+    const [error, setError] = useState('');
+    const day = engine?.day || null;
+    const configLocked = Boolean(day?.reference
+        || (day?.tradeInitiated && ['ENTERING', 'ACTIVE', 'EXITING'].includes(day.status)));
+    const tradingHistory = useMemo(
+        () => history.filter(row => row.trade_initiated || row.data?.tradeInitiated),
+        [history]
+    );
+
+    const refresh = useCallback(async () => {
+        try {
+            const [state, recentLogs, recentHistory] = await Promise.all([
+                crudeBreakoutApi.getState(),
+                crudeBreakoutApi.getLogs(),
+                crudeBreakoutApi.getHistory()
+            ]);
+            setEngine(state);
+            setConfig(state.config);
+            setOverrideText(JSON.stringify(state.config.SESSION_OVERRIDES || {}, null, 2));
+            setLogs(recentLogs);
+            setHistory(recentHistory);
+            setError('');
+        } catch (requestError) {
+            setError(requestError instanceof Error ? requestError.message : String(requestError));
+        } finally {
+            setLoading(false);
+        }
+    }, []);
+
+    useEffect(() => {
+        void refresh();
+        const timer = window.setInterval(() => { void refresh(); }, 10_000);
+        const handleState = (state: CrudeEngine) => {
+            setEngine(state);
+            setConfig(state.config);
+            setOverrideText(JSON.stringify(state.config.SESSION_OVERRIDES || {}, null, 2));
+        };
+        const handlePrice = (update: { tradeDate: string; ltp: number }) => {
+            setEngine(current => {
+                if (!current?.day || current.day.tradeDate !== update.tradeDate) return current;
+                return { ...current, day: { ...current.day, currentPrice: update.ltp } };
+            });
+        };
+        const handleLog = (log: StrategyLog) => setLogs(current => [{
+            ...log,
+            created_at: log.created_at || log.createdAt || new Date().toISOString()
+        }, ...current].slice(0, 100));
+        socketService.on('crude_breakout_state', handleState);
+        socketService.on('crude_breakout_price', handlePrice);
+        socketService.on('crude_breakout_log', handleLog);
+        return () => {
+            window.clearInterval(timer);
+            socketService.off('crude_breakout_state', handleState);
+            socketService.off('crude_breakout_price', handlePrice);
+            socketService.off('crude_breakout_log', handleLog);
+        };
+    }, [refresh]);
+
+    const saveConfig = async () => {
+        setSaving(true);
+        try {
+            const overrides = JSON.parse(overrideText) as Record<string, SessionOverride>;
+            if (!overrides || typeof overrides !== 'object' || Array.isArray(overrides)) {
+                throw new Error('Session overrides must be a JSON object keyed by YYYY-MM-DD');
+            }
+            const response = await crudeBreakoutApi.updateConfig({ ...config, SESSION_OVERRIDES: overrides });
+            setEngine(response.data);
+            setConfig(response.data.config);
+            setError('');
+        } catch (requestError) {
+            setError(requestError instanceof Error ? requestError.message : String(requestError));
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const changeMode = async (mode: ExecutionMode) => {
+        if (mode === 'LIVE' && !window.confirm(
+            'Switch to LIVE mode? A confirmed breakout can submit real MCX LMT orders. Entry prices use a 1-point directional buffer; stop and target exits are separate client-managed orders, not atomic broker OCO.'
+        )) return;
+        setSaving(true);
+        try {
+            const response = await crudeBreakoutApi.updateConfig({ ...config, MODE: mode });
+            setEngine(response.data);
+            setConfig(response.data.config);
+            setError('');
+        } catch (requestError) {
+            setError(requestError instanceof Error ? requestError.message : String(requestError));
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const toggleEngine = async () => {
+        if (!engine?.enabled && config.MODE === 'LIVE' && !window.confirm(
+            'Arm LIVE Crude trading? The engine can submit one real MCX LMT entry per day and automatically manage separate stop/target orders. These exits are not atomic OCO and can race during cancellation.'
+        )) return;
+        try {
+            const response = engine?.enabled
+                ? await crudeBreakoutApi.disable()
+                : await crudeBreakoutApi.enable();
+            setEngine(response.data);
+            setError('');
+        } catch (requestError) {
+            setError(requestError instanceof Error ? requestError.message : String(requestError));
+        }
+    };
+
+    const exitPosition = async () => {
+        if (!window.confirm(day?.mode === 'LIVE'
+            ? 'Request automatic LMT square-off of the live Crude position?'
+            : 'Close the virtual Crude position at the current Shoonya quote?')) return;
+        try {
+            const response = await crudeBreakoutApi.exit();
+            setEngine(response.data);
+            setError('');
+        } catch (requestError) {
+            setError(requestError instanceof Error ? requestError.message : String(requestError));
+        }
+    };
+
+    const setNumber = (key: keyof CrudeConfig, value: string) => {
+        setConfig(current => ({ ...current, [key]: Number(value) }));
+    };
+    const setText = (key: keyof CrudeConfig, value: string) => {
+        setConfig(current => ({ ...current, [key]: value } as CrudeConfig));
+    };
+    const pnlTone = (value: number) => value >= 0
+        ? 'text-emerald-600 dark:text-emerald-400'
+        : 'text-rose-600 dark:text-rose-400';
+
+    return (
+        <section className="space-y-6" aria-labelledby="crude-breakout-title">
+            <header className="flex flex-col gap-4 rounded-xl border border-border bg-card p-5 shadow-sm lg:flex-row lg:items-start lg:justify-between">
+                <div>
+                    <h1 id="crude-breakout-title" className="text-2xl font-black tracking-tight text-foreground">
+                        CRUDE_OIL_5PM_BREAKOUT
+                    </h1>
+                    <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                        Independent MCX futures engine. Reference: 17:00–18:00 IST; one trade maximum per date.
+                    </p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                        <span className={`rounded-lg px-3 py-1.5 text-xs font-black ${config.MODE === 'VIRTUAL'
+                            ? 'bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-200'
+                            : 'bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-200'}`}>
+                            {config.MODE === 'VIRTUAL' ? 'VIRTUAL PAPER' : 'LIVE ORDERS'}
+                        </span>
+                        <span className="rounded-lg bg-background px-3 py-1.5 text-xs font-bold text-foreground">
+                            {engine?.status || 'Loading…'}
+                        </span>
+                    </div>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                    {day?.tradeInitiated && day.openQuantity > 0 && (
+                        <button
+                            type="button"
+                            onClick={() => void exitPosition()}
+                            className="inline-flex items-center gap-2 rounded-lg bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-700"
+                        >
+                            <Square className="h-4 w-4" /> Exit position
+                        </button>
+                    )}
+                    <button
+                        type="button"
+                        onClick={() => void toggleEngine()}
+                        className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-bold text-white ${engine?.enabled
+                            ? 'bg-amber-600 hover:bg-amber-700'
+                            : 'bg-emerald-600 hover:bg-emerald-700'}`}
+                    >
+                        {engine?.enabled ? <Power className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+                        {engine?.enabled ? 'Disable new entries' : config.MODE === 'LIVE' ? 'Arm LIVE trading' : 'Start paper trading'}
+                    </button>
+                </div>
+            </header>
+
+            <div className={`rounded-xl border p-4 text-sm ${config.MODE === 'VIRTUAL'
+                ? 'border-sky-300 bg-sky-50 text-sky-900 dark:border-sky-900 dark:bg-sky-950/30 dark:text-sky-200'
+                : 'border-rose-300 bg-rose-50 text-rose-900 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-200'}`}>
+                {config.MODE === 'VIRTUAL'
+                    ? 'Paper trading uses Shoonya MCX prices and simulates entry/exit fills. It does not submit broker orders.'
+                    : 'LIVE mode uses Shoonya-supported MCX MIS limit orders. Entry uses a 1-point directional buffer; SL-LMT and target LMT are separate client-managed exits, not atomic OCO.'}
+            </div>
+
+            {(error || engine?.lastError || engine?.status === 'SETUP_REQUIRED') && (
+                <div role="alert" className="flex items-start gap-3 rounded-xl border border-rose-300 bg-rose-50 p-4 text-sm text-rose-800 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-200">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                    <span>{error || engine?.lastError || 'Apply backend/supabase/migrations/20261221_add_crude_oil_breakout.sql before using this engine.'}</span>
+                </div>
+            )}
+
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                <Metric label="Status" value={loading ? 'Loading…' : engine?.status || 'Unavailable'} />
+                <Metric label="Instrument / active future" value={`${day?.instrument || config.INSTRUMENT} · ${day?.contract?.symbol || 'Resolving after 18:00'}`} />
+                <Metric label="Reference high / low" value={day?.reference ? `${day.reference.high} / ${day.reference.low}` : 'Pending 17:00–18:00 candle'} />
+                <Metric label="Reference range" value={day?.reference ? `${day.reference.range} points` : '—'} />
+                <Metric label="Breakout / direction" value={`${day?.breakoutStatus || 'Waiting for reference'}${day?.direction ? ` · ${day.direction}` : ''}`} />
+                <Metric label="Entry / stop / target" value={day?.entryPrice
+                    ? `${day.direction} ${day.entryPrice.toFixed(2)} / ${day.stopLoss.toFixed(2)} / ${day.target.toFixed(2)}`
+                    : '—'} />
+                <Metric label="Market price / open quantity" value={`${day?.currentPrice ? day.currentPrice.toFixed(2) : '—'} / ${day?.openQuantity || 0}`} />
+                <Metric label="Unrealized P&L" value={money(day?.unrealizedPnl)} tone={pnlTone(day?.unrealizedPnl || 0)} />
+                <Metric label="Realized P&L" value={money(day?.realizedPnl)} tone={pnlTone(day?.realizedPnl || 0)} />
+                <Metric label="Estimated stop risk" value={money(day?.estimatedRisk)} />
+                <Metric label="Order status" value={day?.entryOrder?.status || day?.status || 'No order'} />
+                <Metric label="Square-off status" value={day?.exitReason || `${config.SQUARE_OFF_TIME} IST`} />
+            </div>
+
+            <div className="grid gap-6 xl:grid-cols-[minmax(0,1.25fr)_minmax(340px,0.75fr)]">
+                <div className="space-y-6">
+                    <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+                        <div className="flex items-center justify-between border-b border-border p-4">
+                            <div>
+                                <h2 className="font-bold text-foreground">Current trading day</h2>
+                                <p className="mt-1 text-xs text-slate-500">
+                                    {day?.tradeDate || engine?.tradeDate || '—'} · {day?.contract?.expiry ? `Contract expiry ${day.contract.expiry}` : 'No contract selected'}
+                                </p>
+                            </div>
+                            <Shield className="h-5 w-5 text-blue-600 dark:text-blue-400" />
+                        </div>
+                        {day ? (
+                            <div className="grid gap-3 p-4 sm:grid-cols-2">
+                                <Metric label="Actual entry price" value={day.entryPrice ? money(day.entryPrice) : 'Awaiting fill'} />
+                                <Metric label="Actual exit / reason" value={day.exitPrice ? `${money(day.exitPrice)} · ${day.exitReason}` : day.exitReason || '—'} />
+                                <Metric label="Margin required / available" value={`${money(day.requiredMargin)} / ${money(day.availableMargin)}`} />
+                                <Metric label="Risk limit" value={`${money(day.estimatedRisk)} / ${money(config.MAX_RISK_INR)}`} />
+                                <p className="sm:col-span-2 text-xs text-slate-500">
+                                    Contract lot size: {day.contract?.lotSize || '—'} · Lots: {config.LOTS} · Quantity: {day.requestedQuantity || '—'} · Last feed: {day.lastPriceAt || '—'}
+                                </p>
+                                {day.error && <p className="sm:col-span-2 text-sm font-semibold text-rose-600">{day.error}</p>}
+                            </div>
+                        ) : (
+                            <p className="p-5 text-sm text-slate-500">The engine will resolve the active Shoonya futures contract and confirm the reference candle after 18:00 IST.</p>
+                        )}
+                    </div>
+
+                    <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+                        <div className="flex items-center justify-between border-b border-border p-4">
+                            <div>
+                                <h2 className="font-bold text-foreground">Daily trade history</h2>
+                                <p className="mt-1 text-xs text-slate-500">One initiated or completed trade maximum per trading date</p>
+                            </div>
+                            <Activity className="h-5 w-5 text-blue-600" />
+                        </div>
+                        <div className="max-h-80 overflow-auto">
+                            {tradingHistory.length ? (
+                                <table className="w-full min-w-[720px] text-left text-xs">
+                                    <thead className="sticky top-0 bg-background text-[10px] uppercase tracking-wider text-slate-500">
+                                        <tr>
+                                            <th className="px-4 py-3">Date / future</th>
+                                            <th className="px-4 py-3">Entry</th>
+                                            <th className="px-4 py-3">Exit</th>
+                                            <th className="px-4 py-3">Reason</th>
+                                            <th className="px-4 py-3 text-right">P&L</th>
+                                            <th className="px-4 py-3">Status / mode</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {tradingHistory.map(row => {
+                                            const trade = row.data;
+                                            return (
+                                                <tr key={row.trade_date} className="border-t border-border">
+                                                    <td className="px-4 py-3 font-semibold">{row.trade_date}<br /><span className="font-normal text-slate-500">{trade.contract?.symbol || trade.instrument}</span></td>
+                                                    <td className="px-4 py-3">{trade.direction || '—'} {trade.entryPrice ? money(trade.entryPrice) : '—'}</td>
+                                                    <td className="px-4 py-3">{trade.exitPrice ? money(trade.exitPrice) : '—'}</td>
+                                                    <td className="px-4 py-3">{trade.exitReason || trade.error || '—'}</td>
+                                                    <td className={`px-4 py-3 text-right font-bold ${pnlTone(trade.realizedPnl || 0)}`}>{money(trade.realizedPnl)}</td>
+                                                    <td className="px-4 py-3">{row.status} · {trade.mode}</td>
+                                                </tr>
+                                            );
+                                        })}
+                                    </tbody>
+                                </table>
+                            ) : <p className="p-5 text-sm text-slate-500">No Crude breakout trade has been initiated yet.</p>}
+                        </div>
+                    </div>
+
+                    <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+                        <div className="flex items-center justify-between border-b border-border p-4">
+                            <h2 className="font-bold text-foreground">Crude strategy logs</h2>
+                            <Clock3 className="h-4 w-4 text-slate-500" />
+                        </div>
+                        <div className="max-h-72 divide-y divide-border overflow-y-auto">
+                            {logs.length ? logs.map((log, index) => (
+                                <div key={`${log.created_at}-${index}`} className="flex gap-3 px-4 py-3 text-xs">
+                                    <time className="shrink-0 text-slate-400">
+                                        {new Date(log.created_at).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour12: false })}
+                                    </time>
+                                    <span className={log.level === 'error' ? 'text-rose-600 dark:text-rose-300' : 'text-slate-600 dark:text-slate-300'}>
+                                        {log.message}
+                                    </span>
+                                </div>
+                            )) : <p className="p-4 text-sm text-slate-500">No Crude strategy events recorded yet.</p>}
+                        </div>
+                    </div>
+                </div>
+
+                <div className="rounded-xl border border-border bg-card p-5 shadow-sm">
+                    <div className="mb-4 flex items-center justify-between">
+                        <div>
+                            <h2 className="font-bold text-foreground">Strategy configuration</h2>
+                            <p className="mt-1 text-xs text-slate-500">Config changes are locked while an entry or position is being managed.</p>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => void saveConfig()}
+                            disabled={saving || configLocked}
+                            className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-xs font-bold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                            <Save className="h-4 w-4" /> {saving ? 'Saving…' : 'Save'}
+                        </button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                        <label className="col-span-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                            Execution mode
+                            <div className="mt-1 grid grid-cols-2 gap-2">
+                                {(['VIRTUAL', 'LIVE'] as const).map(mode => (
+                                    <button
+                                        key={mode}
+                                        type="button"
+                                        onClick={() => void changeMode(mode)}
+                                        disabled={configLocked || saving}
+                                        className={`rounded-lg border px-3 py-2 text-sm font-black disabled:opacity-50 ${config.MODE === mode
+                                            ? mode === 'LIVE'
+                                                ? 'border-rose-500 bg-rose-50 text-rose-700 dark:bg-rose-950/30 dark:text-rose-300'
+                                                : 'border-sky-500 bg-sky-50 text-sky-700 dark:bg-sky-950/30 dark:text-sky-300'
+                                            : 'border-border bg-background text-slate-500'}`}
+                                    >
+                                        {mode === 'VIRTUAL' ? 'Virtual paper' : 'Live Shoonya'}
+                                    </button>
+                                ))}
+                            </div>
+                        </label>
+                        <label className="col-span-2 space-y-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                            Futures instrument
+                            <select
+                                value={config.INSTRUMENT}
+                                disabled={configLocked}
+                                onChange={event => setConfig(current => ({ ...current, INSTRUMENT: event.target.value as CrudeInstrument }))}
+                                className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground disabled:opacity-50"
+                            >
+                                <option value="CRUDEOIL">CRUDEOIL — Regular</option>
+                                <option value="CRUDEOILM">CRUDEOILM — Mini</option>
+                            </select>
+                        </label>
+                        <ConfigInput label="Lots" value={config.LOTS} onChange={value => setNumber('LOTS', value)} disabled={configLocked} />
+                        <ConfigInput label="Entry start (IST)" type="time" value={config.ENTRY_START_TIME} onChange={value => setText('ENTRY_START_TIME', value)} disabled={configLocked} />
+                        <ConfigInput label="Stop-loss multiplier" value={config.STOP_LOSS_MULTIPLIER} onChange={value => setNumber('STOP_LOSS_MULTIPLIER', value)} disabled={configLocked} />
+                        <ConfigInput label="Target multiplier" value={config.TARGET_MULTIPLIER} onChange={value => setNumber('TARGET_MULTIPLIER', value)} disabled={configLocked} />
+                        <ConfigInput label="Max trades per day (fixed)" value={config.MAX_TRADES_PER_DAY} onChange={() => undefined} disabled />
+                        <ConfigInput label="Maximum risk per trade (₹)" value={config.MAX_RISK_INR} onChange={value => setNumber('MAX_RISK_INR', value)} disabled={configLocked} />
+                        <ConfigInput label="Session open (IST)" type="time" value={config.SESSION_OPEN_TIME} onChange={value => setText('SESSION_OPEN_TIME', value)} disabled={configLocked} />
+                        <ConfigInput label="Session close (IST)" type="time" value={config.SESSION_CLOSE_TIME} onChange={value => setText('SESSION_CLOSE_TIME', value)} disabled={configLocked} />
+                        <ConfigInput label="Intraday square-off (IST)" type="time" value={config.SQUARE_OFF_TIME} onChange={value => setText('SQUARE_OFF_TIME', value)} disabled={configLocked} />
+                        <div className="col-span-2 rounded-lg border border-border bg-background p-3 text-xs text-slate-500">
+                            Reference candle is fixed at 17:00–18:00 IST. Default MCX hours and square-off are 09:15–23:30 IST.
+                        </div>
+                        <label className="col-span-2 space-y-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                            Per-date MCX session overrides (JSON)
+                            <textarea
+                                value={overrideText}
+                                onChange={event => setOverrideText(event.target.value)}
+                                disabled={configLocked}
+                                rows={5}
+                                spellCheck={false}
+                                placeholder={'{"2026-12-25":{"isTradingDay":false,"openTime":"09:15","closeTime":"23:30"}}'}
+                                className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-xs text-foreground outline-none focus:border-blue-500 disabled:opacity-50"
+                            />
+                            <span className="block font-normal text-slate-500">
+                                Mark holidays with <code>isTradingDay:false</code>; specify changed hours and squareOffTime for exceptional sessions.
+                            </span>
+                        </label>
+                    </div>
+                    <div className="mt-4 rounded-lg bg-background p-3 text-[11px] leading-5 text-slate-500">
+                        Live mode checks the active MCX contract, account position and Shoonya margin. Entry is a re-priced LMT order at the latest quote ±1 point. Stop and target orders use the currently open quantity; if one fills, the engine cancels the other and reconciles broker fills. LMT/SL-LMT orders may not fill, and client-side cancellation is not atomic.
+                    </div>
+                </div>
+            </div>
+        </section>
+    );
+}
