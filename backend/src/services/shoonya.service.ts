@@ -428,17 +428,14 @@ class ShoonyaService {
     }
 
     async getSecurityInfo(exchange: string, token: string) {
-        return new Promise((resolve, reject) => {
-            this.api.get_security_info(exchange, token)
-                .then((res: any) => {
-                    if (res.stat === 'Ok') {
-                        resolve(res);
-                    } else {
-                        reject(res);
-                    }
-                })
-                .catch(reject);
-        });
+        if (!this.api.get_security_info) {
+            throw new Error('Shoonya GetSecurityInfo API is unavailable');
+        }
+        const result = await this.api.get_security_info(exchange, token);
+        if (result?.stat !== 'Ok') {
+            throw new Error(result?.emsg || `Shoonya returned invalid security information for ${exchange} token ${token}`);
+        }
+        return result;
     }
 
     async getTimePriceSeries(exchange: string, token: string, starttime: string, endtime: string, interval: string) {

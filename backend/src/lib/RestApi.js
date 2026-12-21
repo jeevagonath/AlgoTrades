@@ -335,6 +335,14 @@ var NorenRestApi = function (params) {
     return reply;
   };
 
+  self.get_security_info = function (exchange, token) {
+    let values = {};
+    values["uid"] = self.__username;
+    values["exch"] = exchange;
+    values["token"] = token;
+    return post_request("scripinfo", values, self.__susertoken);
+  };
+
   /**
        * Description
        * @method get_time_price_series
