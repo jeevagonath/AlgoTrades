@@ -158,6 +158,25 @@ export function calculateReferenceCandle(
     return { high, low, range: high - low };
 }
 
+export function calculateReferencePreview(
+    candles: readonly CrudeCandle[],
+    tradeDate: string
+): { high: number; low: number; range: number } | null {
+    const values = candles
+        .filter(item => {
+            const time = String(item.time || item.ssboe || '');
+            const parsed = parseCandleDateTime(time, tradeDate);
+            return parsed?.date === tradeDate && parsed.hour === 17;
+        })
+        .map(item => ({ high: Number(item.inth), low: Number(item.intl) }))
+        .filter(item => Number.isFinite(item.high) && Number.isFinite(item.low) && item.low > 0 && item.high >= item.low);
+
+    if (!values.length) return null;
+    const high = Math.max(...values.map(item => item.high));
+    const low = Math.min(...values.map(item => item.low));
+    return { high, low, range: high - low };
+}
+
 export function getBreakoutDirection(
     previousPrice: number | null,
     currentPrice: number,

@@ -4,6 +4,7 @@ import {
     calculateCrudeLevels,
     calculateEstimatedRisk,
     calculateReferenceCandle,
+    calculateReferencePreview,
     canInitiateCrudeTrade,
     classifyCrudeEntryFill,
     getBreakoutDirection,
@@ -35,6 +36,15 @@ test('uses only the exact completed 17:00 reference candle', () => {
 
     assert.deepEqual(result, { high: 7220, low: 7190, range: 30 });
     assert.throws(() => calculateReferenceCandle([], '2026-12-21'), /unavailable/);
+});
+
+test('builds a provisional 17:00-hour high and low without including later candles', () => {
+    assert.deepEqual(calculateReferencePreview([
+        { time: '21-DEC-2026 16:59:00', inth: '7190', intl: '7180' },
+        { time: '21-DEC-2026 17:00:00', inth: '7210', intl: '7200' },
+        { time: '21-DEC-2026 17:45:00', inth: '7230', intl: '7195' },
+        { time: '21-DEC-2026 18:00:00', inth: '7240', intl: '7190' }
+    ], '2026-12-21'), { high: 7230, low: 7195, range: 35 });
 });
 
 test('detects genuine crossings and ignores a price already beyond a breakout level', () => {

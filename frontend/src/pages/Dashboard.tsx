@@ -38,6 +38,41 @@ const parseExpiryDate = (dateStr: string) => {
     return new Date(2000 + parseInt(year), months[month.toUpperCase()], parseInt(day));
 };
 
+type Workspace = 'NIFTY' | 'NIFTY_FUTURES' | 'CRUDE_BREAKOUT';
+type WorkspacePreference = Workspace | 'CRUDE_AFTER_4PM';
+
+const WORKSPACE_PREFERENCE_KEY = 'algotrades.defaultWorkspace';
+
+function readWorkspacePreference(): WorkspacePreference {
+    const saved = window.localStorage.getItem(WORKSPACE_PREFERENCE_KEY);
+    if (saved === 'NIFTY' || saved === 'NIFTY_FUTURES' || saved === 'CRUDE_BREAKOUT' || saved === 'CRUDE_AFTER_4PM') {
+        return saved;
+    }
+    return 'NIFTY';
+}
+
+function getIstDateAndMinutes(date: Date): { date: string; minutes: number } {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Kolkata',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23'
+    }).formatToParts(date);
+    const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+    return {
+        date: `${values.year}-${values.month}-${values.day}`,
+        minutes: Number(values.hour) * 60 + Number(values.minute)
+    };
+}
+
+function getWorkspaceForPreference(preference: WorkspacePreference, now: Date): Workspace {
+    if (preference !== 'CRUDE_AFTER_4PM') return preference;
+    return getIstDateAndMinutes(now).minutes >= 16 * 60 ? 'CRUDE_BREAKOUT' : 'NIFTY';
+}
+
 // --- Animated Sub-components ---
 
 const AnimatedValueText = ({ value, prefix = '₹', className = '', duration = 300, fractionDigits = 2 }: { value: number, prefix?: string, className?: string, duration?: number, fractionDigits?: number }) => {
@@ -363,7 +398,10 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
     const [isExpiryDay, setIsExpiryDay] = useState(false);
 
     const [activeTab, setActiveTab] = useState<'positions' | 'orders' | 'logs' | 'alerts' | 'pnl' | 'api' | 'option-chain'>('positions');
-    const [selectedInstrument, setSelectedInstrument] = useState<'NIFTY' | 'NIFTY_FUTURES' | 'CRUDE_BREAKOUT'>('NIFTY');
+    const [workspacePreference, setWorkspacePreference] = useState<WorkspacePreference>(readWorkspacePreference);
+    const [selectedInstrument, setSelectedInstrument] = useState<Workspace>(() =>
+        getWorkspaceForPreference(readWorkspacePreference(), new Date())
+    );
     const [showMobileNav, setShowMobileNav] = useState(false);
     const [isOverviewExpanded, setIsOverviewExpanded] = useState(false);
     const [isWideOverview, setIsWideOverview] = useState(() =>
@@ -376,6 +414,25 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
 
     const [selectedTradeIds, setSelectedTradeIds] = useState<string[]>([]);
     const [selectedPnL, setSelectedPnL] = useState(0);
+
+    useEffect(() => {
+        window.localStorage.setItem(WORKSPACE_PREFERENCE_KEY, workspacePreference);
+    }, [workspacePreference]);
+
+    useEffect(() => {
+        if (workspacePreference !== 'CRUDE_AFTER_4PM') return;
+        let switchedDate = '';
+        const switchToCrudeAfterFour = () => {
+            const now = getIstDateAndMinutes(new Date());
+            if (now.minutes < 16 * 60 || switchedDate === now.date) return;
+            switchedDate = now.date;
+            setSelectedInstrument('CRUDE_BREAKOUT');
+            setShowMobileNav(false);
+        };
+        switchToCrudeAfterFour();
+        const timer = window.setInterval(switchToCrudeAfterFour, 30_000);
+        return () => window.clearInterval(timer);
+    }, [workspacePreference]);
 
     // Date filter state - default to last 4 months
     const [startDate, setStartDate] = useState(() => {
@@ -434,7 +491,7 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
         return () => mediaQuery.removeEventListener('change', updateWideLayout);
     }, []);
 
-    const handleInstrumentChange = (instrument: 'NIFTY' | 'NIFTY_FUTURES' | 'CRUDE_BREAKOUT') => {
+    const handleInstrumentChange = (instrument: Workspace) => {
         setSelectedInstrument(instrument);
         setShowMobileNav(false);
         setIsOverviewExpanded(false);
@@ -1318,9 +1375,30 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
 
             <main className="flex-1 max-w-[1600px] mx-auto w-full p-3 sm:p-6 space-y-6 relative z-10">
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-card border border-border rounded-xl p-3 shadow-sm">
-                    <div>
-                        <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400 dark:text-slate-500">Market</div>
-                        <div className="text-sm font-bold text-foreground mt-1">Choose a strategy workspace</div>
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
+                        <div>
+                            <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400 dark:text-slate-500">Market</div>
+                            <div className="text-sm font-bold text-foreground mt-1">Choose a strategy workspace</div>
+                        </div>
+                        <label className="flex items-center gap-2 text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                            Workspace preference
+                            <select
+                                aria-label="Default workspace preference"
+                                value={workspacePreference}
+                                onChange={event => {
+                                    const preference = event.target.value as WorkspacePreference;
+                                    setWorkspacePreference(preference);
+                                    setSelectedInstrument(getWorkspaceForPreference(preference, new Date()));
+                                    setShowMobileNav(false);
+                                }}
+                                className="max-w-56 rounded-lg border border-border bg-background px-2.5 py-2 text-xs font-semibold text-foreground outline-none focus:border-blue-500"
+                            >
+                                <option value="NIFTY">NIFTY by default</option>
+                                <option value="NIFTY_FUTURES">NIFTY Futures by default</option>
+                                <option value="CRUDE_BREAKOUT">Crude by default</option>
+                                <option value="CRUDE_AFTER_4PM">Crude after 4 PM IST</option>
+                            </select>
+                        </label>
                     </div>
                     <div className="inline-flex items-center gap-1 rounded-xl border border-border bg-background p-1" role="tablist" aria-label="Strategy market">
                         <button

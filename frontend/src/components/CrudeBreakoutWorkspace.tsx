@@ -40,8 +40,10 @@ interface CrudeDay {
     instrument: CrudeInstrument;
     contract: { token: string; symbol: string; expiry: string; lotSize: number } | null;
     reference: { high: number; low: number; range: number } | null;
+    referencePreview?: { high: number; low: number; range: number; updatedAt: string } | null;
     direction: 'BUY' | 'SELL' | null;
     breakoutStatus: string;
+    triggerPrice: number;
     estimatedRisk: number;
     requiredMargin: number;
     availableMargin: number;
@@ -85,6 +87,26 @@ interface StrategyLog {
     createdAt?: string;
 }
 
+function getStrategyMonitoringStatus(engine: CrudeEngine | null, day: CrudeDay | null): string {
+    if (day?.status === 'ENTERING') return 'Entry order in progress';
+    if (day?.status === 'ACTIVE') return 'Managing open position';
+    if (day?.status === 'EXITING') return 'Managing exit orders';
+    if (day?.status === 'COMPLETE') return 'Trade complete';
+    if (day?.status === 'REJECTED') return 'Entry rejected';
+    if (day?.status === 'NO_TRADE') return 'No trade today';
+    if (!engine?.enabled) return 'New entries disabled';
+    if (day?.reference) return 'Monitoring MCX price for breakout';
+    if (day?.breakoutStatus.includes('Building')) return 'Tracking reference candle; price feed active';
+    if (day?.breakoutStatus.includes('Confirming')) return 'Confirming completed reference candle';
+    return 'Waiting for 17:00 IST reference candle';
+}
+
+function getBreakoutDisplayStatus(day: CrudeDay | null): string {
+    if (!day?.reference) return 'Breakout checks start after reference confirms';
+    if (day.direction) return `${day.direction} breakout at ${day.triggerPrice.toFixed(2)}`;
+    return day.breakoutStatus;
+}
+
 const INITIAL_CONFIG: CrudeConfig = {
     MODE: 'VIRTUAL',
     INSTRUMENT: 'CRUDEOIL',
@@ -109,9 +131,9 @@ const money = (value: number | undefined) => `₹${(Number(value) || 0).toLocale
 
 function Metric({ label, value, tone = 'text-foreground' }: { label: string; value: string; tone?: string }) {
     return (
-        <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">{label}</div>
-            <div className={`mt-2 break-words text-lg font-black ${tone}`}>{value}</div>
+        <div className="rounded-lg border border-border bg-card p-3 shadow-sm">
+            <div className="text-[9px] font-bold uppercase tracking-wider text-slate-500">{label}</div>
+            <div className={`mt-1 break-words text-sm font-extrabold ${tone}`}>{value}</div>
         </div>
     );
 }
@@ -160,6 +182,9 @@ export function CrudeBreakoutWorkspace() {
         && Number.isFinite(quoteAge)
         && quoteAge >= 0
         && quoteAge <= 30_000;
+    const displayedReference = day?.reference || day?.referencePreview || null;
+    const referenceIsForming = !day?.reference
+        && (Boolean(day?.referencePreview) || Boolean(day?.breakoutStatus.includes('Building')));
     const configLocked = Boolean(day?.reference
         || (day?.tradeInitiated && ['ENTERING', 'ACTIVE', 'EXITING'].includes(day.status)));
     const tradingHistory = useMemo(
@@ -393,12 +418,24 @@ export function CrudeBreakoutWorkspace() {
                 </div>
             )}
 
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                <Metric label="Status" value={loading ? 'Loading…' : engine?.status || 'Unavailable'} />
+            <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-6">
+                <Metric label="Strategy monitoring" value={loading
+                    ? 'Loading…'
+                    : getStrategyMonitoringStatus(engine, day)} />
                 <Metric label="Instrument / active future" value={`${day?.instrument || config.INSTRUMENT} · ${day?.contract?.symbol || 'Resolving nearest unexpired future'}`} />
-                <Metric label="Reference high / low" value={day?.reference ? `${day.reference.high} / ${day.reference.low}` : 'Pending 17:00–18:00 candle'} />
-                <Metric label="Reference range" value={day?.reference ? `${day.reference.range} points` : '—'} />
-                <Metric label="Breakout / direction" value={`${day?.breakoutStatus || 'Waiting for reference'}${day?.direction ? ` · ${day.direction}` : ''}`} />
+                <Metric
+                    label={`Reference high / low${referenceIsForming ? ' · forming' : ''}`}
+                    value={displayedReference
+                        ? `${displayedReference.high.toFixed(2)} / ${displayedReference.low.toFixed(2)}`
+                        : day?.breakoutStatus.includes('Building')
+                            ? 'Waiting for first candle price'
+                            : 'Pending 17:00–18:00 candle'}
+                />
+                <Metric
+                    label={`Reference range${referenceIsForming ? ' · forming' : ''}`}
+                    value={displayedReference ? `${displayedReference.range.toFixed(2)} points` : '—'}
+                />
+                <Metric label="Breakout / direction" value={getBreakoutDisplayStatus(day)} />
                 <Metric label="Entry / stop / target" value={day?.entryPrice
                     ? `${day.direction} ${day.entryPrice.toFixed(2)} / ${day.stopLoss.toFixed(2)} / ${day.target.toFixed(2)}`
                     : '—'} />
@@ -406,7 +443,9 @@ export function CrudeBreakoutWorkspace() {
                 <Metric label="Unrealized P&L" value={money(day?.unrealizedPnl)} tone={pnlTone(day?.unrealizedPnl || 0)} />
                 <Metric label="Realized P&L" value={money(day?.realizedPnl)} tone={pnlTone(day?.realizedPnl || 0)} />
                 <Metric label="Estimated stop risk" value={money(day?.estimatedRisk)} />
-                <Metric label="Order status" value={day?.entryOrder?.status || day?.status || 'No order'} />
+                <Metric label="Entry order status" value={day?.entryOrder
+                    ? `${day.entryOrder.status}${day.entryOrder.orderId ? ` · ${day.entryOrder.orderId}` : ''}`
+                    : 'No entry order yet'} />
                 <Metric label="Square-off status" value={day?.exitReason || `${config.SQUARE_OFF_TIME} IST`} />
             </div>
 
