@@ -537,7 +537,7 @@ export function CrudeBreakoutWorkspace() {
                         <div className="flex items-center justify-between border-b border-border p-4">
                             <div>
                                 <h2 className="font-bold text-foreground">Daily trade history</h2>
-                                <p className="mt-1 text-xs text-slate-500">At most one BUY breakout and one SELL breakout per trading date</p>
+                                <p className="mt-1 text-xs text-slate-500">A completed row closes that trade only; the unused BUY or SELL direction remains eligible until square-off.</p>
                             </div>
                             <Activity className="h-5 w-5 text-blue-600" />
                         </div>

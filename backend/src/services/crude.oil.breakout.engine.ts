@@ -835,6 +835,7 @@ class CrudeOilBreakoutEngine {
                 await this.finishRejectedTrade(day);
                 return;
             }
+            await this.rearmOppositeTradeIfEligible(day, now, nowMinutes);
             if (!await this.ensureMarketContract(day)) return;
             await this.refreshCrudeMargin(day);
             if (nowMinutes >= 17 * 60 && nowMinutes < 18 * 60) {
@@ -940,6 +941,29 @@ class CrudeOilBreakoutEngine {
         if (this.state.day.contract) this.subscribeContract(this.state.day.contract.token);
         this.state.status = this.state.day.status;
         this.emitState();
+    }
+
+    private async rearmOppositeTradeIfEligible(day: CrudeDay, now: Date, nowMinutes: number): Promise<void> {
+        const session = this.getSession(day.tradeDate);
+        const squareOffTime = session.squareOffTime || this.state.config.SQUARE_OFF_TIME;
+        const oneDirectionUsed = day.buyTradeInitiated !== day.sellTradeInitiated;
+        if (day.status !== 'COMPLETE'
+            || !day.tradeInitiated
+            || !oneDirectionUsed
+            || day.currentTradeId
+            || day.openQuantity > 0
+            || !day.reference
+            || day.tradeDate !== getIstDateKey(now)
+            || isSquareOffTime(nowMinutes, squareOffTime)) {
+            return;
+        }
+
+        day.status = 'READY';
+        day.breakoutStatus = 'Previous trade complete; waiting for a fresh opposite breakout';
+        this.lastBreakoutPrice = isPositiveNumber(day.currentPrice) ? day.currentPrice : null;
+        await this.persistDay('READY');
+        await this.log(day.tradeDate, 'info',
+            'Re-armed the unused Crude breakout direction after restoring a completed one-direction trade');
     }
 
     private async prepareReference(day: CrudeDay): Promise<void> {
