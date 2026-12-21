@@ -9,6 +9,7 @@ import cron from 'node-cron';
 import { getCurrentWeekExpiry, getNextWeeklyExpiry } from './strategy.expiry';
 import { summarizeTradeBookFills, type TradeBookFill, type TradeFillSummary } from './tradebook.reconcile';
 import { findOptionAtStrike, getHedgeBuyStrike } from './strategy.strikes';
+import { isDuplicateAdjustmentTarget } from './strategy.adjustments';
 
 interface LegState {
     token: string;
@@ -132,6 +133,7 @@ class StrategyEngine {
     private cachedUid: string | undefined;
     private isExiting: boolean = false;
     private isPlacingOrder: boolean = false;
+    private adjustmentOrderTokens = new Set<string>();
 
     constructor() {
         this.initScheduler();
@@ -943,6 +945,7 @@ class StrategyEngine {
                 adjustments: {},
                 adjusted: {}
             };
+            this.adjustmentOrderTokens.clear();
 
             // Reset peak values for new positions
             this.state.peakProfit = 0;
@@ -1722,8 +1725,11 @@ class StrategyEngine {
         triggeredLeg.isAdjusted = true;
         this.state.monitoring.adjusted[triggeredLeg.token] = true;
 
-        // Find the next OTM hedge (50 points further)
         try {
+            // Persist the source-leg guard so a restart cannot repeat an adjustment already in progress.
+            await db.syncPositions(this.state.selectedStrikes, this.getUid());
+
+            // Find the next OTM hedge (50 points further)
             // Correctly fetch option chain starting from the triggered leg's strike
             const chain: any[] = await shoonya.getOptionChain('NFO', triggeredLeg.symbol, parseFloat(triggeredLeg.strike), 10) as any[];
             const scrips = (chain || []);
@@ -1738,6 +1744,13 @@ class StrategyEngine {
             }
 
             if (targetScrip) {
+                const targetToken = String(targetScrip.token);
+                if (isDuplicateAdjustmentTarget(targetToken, this.state.selectedStrikes, this.adjustmentOrderTokens)) {
+                    this.addLog(`⚠️ Adjustment skipped: BUY position or adjustment order already exists for ${targetScrip.tsym}.`);
+                    return;
+                }
+                this.adjustmentOrderTokens.add(targetToken);
+
                 // Fetch latest quotes for target scrip to get dynamic lot size (ls)
                 const quote: any = await shoonya.getQuotes('NFO', targetScrip.token);
                 const lotSize = quote && quote.ls ? parseFloat(quote.ls) : 65;
@@ -1798,6 +1811,7 @@ class StrategyEngine {
             }
         } catch (e) {
             console.error('Adjustment failed:', e);
+            this.addLog(`❌ Adjustment failed for ${triggeredLeg.symbol}: ${e instanceof Error ? e.message : String(e)}`);
         }
     }
 
@@ -2397,6 +2411,7 @@ class StrategyEngine {
             adjustments: {},
             adjusted: {}
         };
+        this.adjustmentOrderTokens.clear();
 
         await this.syncToDb(true);
         this.addLog('✅ [System] Engine manually reset to IDLE state');
