@@ -31,6 +31,14 @@ interface LegState {
     tier?: number;
 }
 
+const calculateLegPnL = (leg: LegState) => {
+    if (!leg.entryPrice || leg.entryPrice <= 0) return 0;
+
+    const currentPrice = leg.ltp && leg.ltp > 0 ? leg.ltp : leg.entryPrice;
+    const multiplier = leg.side === 'BUY' ? 1 : -1;
+    return (currentPrice - leg.entryPrice) * leg.quantity * multiplier;
+};
+
 const parseExpiryDate = (dateStr: string) => {
     if (!dateStr || dateStr === 'N/A') throw new Error('Invalid date');
     const [day, month, year] = dateStr.split('-');
@@ -130,6 +138,7 @@ const AnimatedMetricCard = ({
 const PositionRow = ({ leg }: { leg: LegState }) => {
     const { displayValue: animatedLtp } = useAnimatedValue(leg.ltp, 300);
     const isFlashing = useFlashOnChange(leg.ltp);
+    const legPnL = calculateLegPnL(leg);
 
     return (
         <tr className={`hover:bg-slate-50/50 dark:hover:bg-slate-800/50 transition-all duration-200 ${isFlashing ? 'flash-neutral' : ''}`}>
@@ -155,11 +164,11 @@ const PositionRow = ({ leg }: { leg: LegState }) => {
             <td className="px-6 py-4 text-center font-mono text-sm text-slate-600 dark:text-slate-400">{leg.strike}</td>
             <td className="px-6 py-4 text-center font-mono text-sm font-bold text-slate-700 dark:text-slate-300">{leg.quantity}</td>
             <td className="px-6 py-4 text-center font-mono text-sm text-slate-800 dark:text-slate-300">₹{leg.entryPrice || '0.00'}</td>
-            <td className={`px-6 py-4 text-right font-mono text-sm font-bold tracking-tight transition-colors duration-300 ${leg.ltp > leg.entryPrice ? (leg.side === 'BUY' ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400') : (leg.side === 'BUY' ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400')}`}>
+            <td className={`px-6 py-4 text-right font-mono text-sm font-bold tracking-tight transition-colors duration-300 ${legPnL >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
                 ₹{animatedLtp.toFixed(2)}
             </td>
-            <td className={`px-6 py-4 text-right font-mono text-sm font-bold ${((leg.ltp - leg.entryPrice) * (leg.side === 'BUY' ? 1 : -1)) >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
-                ₹{((leg.ltp - leg.entryPrice) * leg.quantity * (leg.side === 'BUY' ? 1 : -1)).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            <td className={`px-6 py-4 text-right font-mono text-sm font-bold ${legPnL >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                ₹{legPnL.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </td>
             <td className="px-6 py-4 text-center">
                 <button
@@ -534,14 +543,10 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
     const [showClientModal, setShowClientModal] = useState(false);
     const [socketStatus, setSocketStatus] = useState<SocketStatus>({ connected: false, subscribedCount: 0 });
 
-    // Dynamic PnL calculation from individual legs
+    // Keep the UI's position-based PnL rules aligned with the engine.
     const realTimePnL = useMemo(() => {
         if (!testStrikes || testStrikes.length === 0) return pnl;
-        return testStrikes.reduce((acc, leg) => {
-            const multiplier = leg.side === 'BUY' ? 1 : -1;
-            const legPnL = (leg.ltp - (leg.entryPrice || 0)) * (leg.quantity || 0) * multiplier;
-            return acc + legPnL;
-        }, 0);
+        return testStrikes.reduce((acc, leg) => acc + calculateLegPnL(leg), 0);
     }, [testStrikes, pnl]);
 
     useEffect(() => {
