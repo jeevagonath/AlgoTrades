@@ -404,7 +404,7 @@ export function CrudeBreakoutWorkspace() {
                             ? `${day.contract.symbol} · expires ${day.contract.expiry}`
                             : `${config.INSTRUMENT} · resolving nearest unexpired future`}
                     </div>
-                    <div className="mt-1 text-[10px] text-slate-500">
+                    <div className="mt-1 text-[10px] text-slate-500"  style={{ display: 'none' }}>
                         {day?.lastPriceAt
                             ? `Last update ${new Date(day.lastPriceAt).toLocaleTimeString('en-IN', {
                                 timeZone: 'Asia/Kolkata',
@@ -412,7 +412,7 @@ export function CrudeBreakoutWorkspace() {
                             })} IST`
                             : 'Waiting for an MCX quote'}
                     </div>
-                    <div className="mt-1 text-[10px] text-slate-500">
+                    <div className="mt-1 text-[10px] text-slate-500" style={{ display: 'none' }}>
                         Price display is read-only; trading can remain disabled.
                     </div>
                 </div>
@@ -439,13 +439,15 @@ export function CrudeBreakoutWorkspace() {
                 </div>
             </header>
 
-            <div className={`rounded-xl border p-4 text-sm ${config.MODE === 'VIRTUAL'
+            <div  style={{ display: 'none' }} className={`rounded-xl border p-4 text-sm ${config.MODE === 'VIRTUAL'
                 ? 'border-sky-300 bg-sky-50 text-sky-900 dark:border-sky-900 dark:bg-sky-950/30 dark:text-sky-200'
                 : 'border-rose-300 bg-rose-50 text-rose-900 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-200'}`}>
                 {config.MODE === 'VIRTUAL'
                     ? 'Paper trading is armed by default, uses Shoonya MCX prices to simulate entry/exit fills, and never submits broker orders.'
                     : 'LIVE mode uses Shoonya-supported MCX MIS limit orders. Entry uses a 1-point directional buffer; SL-LMT and target LMT are separate client-managed exits, not atomic OCO.'}
-                {' '}After +1R, Crude moves the stop to entry ±2 points, then trails at 2× Wilder ATR(14) on completed 5-minute candles; the target shifts by the same favorable amount.
+                {' '}{config.MODE === 'VIRTUAL'
+                    ? 'After +1R, the stop moves to entry ±2 points, then trails at 2× Wilder ATR(14) on completed 5-minute candles. The target remains at its original level.'
+                    : 'After +1R, the stop moves to entry ±2 points. Live mode does not apply ATR trailing, and the target remains at its original level.'}
             </div>
 
             {(error || engine?.lastError || engine?.status === 'SETUP_REQUIRED') && (
@@ -499,7 +501,7 @@ export function CrudeBreakoutWorkspace() {
                             <Shield className="h-5 w-5 text-blue-600 dark:text-blue-400" />
                         </div>
                         {day ? (
-                            <div className="grid gap-3 p-4 sm:grid-cols-2">
+                            <div className="grid gap-3 p-4 sm:grid-cols-3">
                                 <Metric label="Actual entry price" value={day.entryPrice ? money(day.entryPrice) : 'Awaiting fill'} />
                                 <Metric label="Actual exit / reason" value={day.exitPrice ? `${money(day.exitPrice)} · ${day.exitReason}` : day.exitReason || '—'} />
                                 <Metric
@@ -508,11 +510,11 @@ export function CrudeBreakoutWorkspace() {
                                         ? `${day.requiredMargin > 0 ? money(day.requiredMargin) : day.marginError ? 'Unavailable' : 'Refreshing…'} / ${day.marginError ? 'Unavailable' : money(day.availableMargin)}`
                                         : 'Waiting for contract'}
                                 />
-                                <p className="sm:col-span-2 text-xs text-slate-500">
+                                <p className="sm:col-span-3 text-xs text-slate-500">
                                     Contract lot size: {day.contract?.lotSize || '—'} · Lots: {config.LOTS} · Quantity: {day.requestedQuantity || '—'} · Last feed: {day.lastPriceAt || '—'}
                                 </p>
                                 {day.levelHistory?.length ? (
-                                    <div className="sm:col-span-2 rounded-lg border border-border bg-background p-3">
+                                    <div className="sm:col-span-3 rounded-lg border border-border bg-background p-3">
                                         <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">Original and trailing SL / target</h3>
                                         <div className="mt-2 max-h-52 space-y-2 overflow-y-auto">
                                             {day.levelHistory.map((level, index) => (

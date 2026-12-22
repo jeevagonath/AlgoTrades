@@ -1381,8 +1381,7 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                             <div className="text-sm font-bold text-foreground mt-1">Choose a strategy workspace</div>
                         </div>
                         <label className="flex items-center gap-2 text-[10px] font-bold text-slate-500 dark:text-slate-400">
-                            Workspace preference
-                            <select
+                           <select
                                 aria-label="Default workspace preference"
                                 value={workspacePreference}
                                 onChange={event => {
