@@ -120,7 +120,7 @@ const endpoints: Endpoint[] = [
         path: '/api/proxy',
         description: 'Proxy requests to Shoonya API.',
         category: 'System',
-        sampleBody: { "url": "https://api.shoonya.com/NorenWClientTP/SearchScrip", "data": { "uid": "USER_ID", "stext": "NIFTY" } },
+        sampleBody: { "url": "https://api.shoonya.com/NorenWClientAPI/SearchScrip", "data": { "uid": "USER_ID", "stext": "NIFTY" } },
         isTestable: true
     },
 ];

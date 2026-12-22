@@ -303,7 +303,7 @@ const APITester = () => {
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                         <button
                             onClick={() => {
-                                setApiUrl('https://api.shoonya.com/NorenWClientTP/GetQuotes');
+                                setApiUrl('https://api.shoonya.com/NorenWClientAPI/GetQuotes');
                                 setRequestBody(JSON.stringify({ exch: 'NSE', token: '26000' }, null, 2));
                             }}
                             className="text-left p-4 bg-slate-50 hover:bg-slate-100 rounded-xl border border-slate-200 transition-colors"
@@ -313,7 +313,7 @@ const APITester = () => {
                         </button>
                         <button
                             onClick={() => {
-                                setApiUrl('https://api.shoonya.com/NorenWClientTP/PositionBook');
+                                setApiUrl('https://api.shoonya.com/NorenWClientAPI/PositionBook');
                                 setRequestBody(JSON.stringify({ actid: 'YOUR_ACTID' }, null, 2));
                             }}
                             className="text-left p-4 bg-slate-50 hover:bg-slate-100 rounded-xl border border-slate-200 transition-colors"
@@ -323,7 +323,7 @@ const APITester = () => {
                         </button>
                         <button
                             onClick={() => {
-                                setApiUrl('https://api.shoonya.com/NorenWClientTP/OrderBook');
+                                setApiUrl('https://api.shoonya.com/NorenWClientAPI/OrderBook');
                                 setRequestBody(JSON.stringify({}, null, 2));
                             }}
                             className="text-left p-4 bg-slate-50 hover:bg-slate-100 rounded-xl border border-slate-200 transition-colors"
