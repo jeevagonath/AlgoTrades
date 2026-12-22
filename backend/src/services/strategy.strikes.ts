@@ -5,8 +5,28 @@ export interface OptionContract {
     strprc: string | number;
 }
 
-export function getHedgeBuyStrike(type: OptionType, sellStrike: number): number {
-    return type === 'CE' ? sellStrike - 50 : sellStrike + 50;
+export interface PricedOptionContract extends OptionContract {
+    token: string;
+    lp: number;
+}
+
+export function getHedgeSellStrike(type: OptionType, buyStrike: number): number {
+    return type === 'CE' ? buyStrike + 50 : buyStrike - 50;
+}
+
+export function findOptionNearPremium<T extends PricedOptionContract>(
+    options: readonly T[],
+    type: OptionType,
+    target: number,
+    excludedTokens: readonly string[] = []
+): T | undefined {
+    const matches = options.filter(option =>
+        option.optt === type && !excludedTokens.includes(option.token)
+    );
+    if (matches.length === 0) return undefined;
+    return matches.reduce((previous, current) =>
+        Math.abs(previous.lp - target) < Math.abs(current.lp - target) ? previous : current
+    );
 }
 
 export function findOptionAtStrike<T extends OptionContract>(

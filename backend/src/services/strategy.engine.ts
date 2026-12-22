@@ -8,7 +8,7 @@ import { nseService } from './nse.service';
 import cron from 'node-cron';
 import { getCurrentWeekExpiry, getNextWeeklyExpiry } from './strategy.expiry';
 import { summarizeTradeBookFills, type TradeBookFill, type TradeFillSummary } from './tradebook.reconcile';
-import { findOptionAtStrike, getHedgeBuyStrike } from './strategy.strikes';
+import { findOptionAtStrike, findOptionNearPremium, getHedgeSellStrike } from './strategy.strikes';
 import { isDuplicateAdjustmentTarget } from './strategy.adjustments';
 
 interface LegState {
@@ -839,14 +839,6 @@ class StrategyEngine {
 
             if (quotes.length === 0) throw new Error('Failed to fetch any live quotes');
 
-            const getBestMatch = (type: 'CE' | 'PE', target: number, excludeTokens: string[]) => {
-                const matches = quotes.filter(q => q.optt === type && !excludeTokens.includes(q.token));
-                if (matches.length === 0) return null;
-                return matches.reduce((prev, curr) =>
-                    (Math.abs(prev.lp - target) < Math.abs(curr.lp - target) ? prev : curr)
-                );
-            };
-
             const selectedLegs: LegState[] = [];
             const usedTokens: string[] = [];
 
@@ -903,37 +895,37 @@ class StrategyEngine {
             };
 
             const addPremiumSpread = async (type: 'CE' | 'PE') => {
-                const sellLeg = getBestMatch(type, 150, usedTokens);
-                if (!sellLeg) {
-                    throw new Error(`Could not select the ${type} sell leg near the ₹150 premium target`);
+                const buyLeg = findOptionNearPremium(quotes, type, 150, usedTokens);
+                if (!buyLeg) {
+                    throw new Error(`Could not select the ${type} buy leg near the ₹150 premium target`);
                 }
 
-                const buyStrike = getHedgeBuyStrike(type, parseFloat(sellLeg.strprc));
-                const buyLeg = await getExactOptionQuote(type, buyStrike);
-                addLeg(sellLeg, 'SELL', 1);
+                const buyStrike = Number(buyLeg.strprc);
+                if (!Number.isFinite(buyStrike)) {
+                    throw new Error(`Selected ${type} buy leg has an invalid strike`);
+                }
+                const sellStrike = getHedgeSellStrike(type, buyStrike);
+                const sellLeg = await getExactOptionQuote(type, sellStrike);
                 addLeg(buyLeg, 'BUY', 1);
+                addLeg(sellLeg, 'SELL', 1);
             };
 
-            // TIER 1: Sell near ₹150, then buy the exact 50-point hedge.
+            // TIER 1: Buy near ₹150, then sell the exact 50-point OTM contract.
             await addPremiumSpread('CE');
             await addPremiumSpread('PE');
 
-            // TIER 2 LOGIC (75-75 Spreads)
-            // 5. CE Sell @ 75
-            const ce75 = getBestMatch('CE', 75, usedTokens);
+            // TIER 2: Buy near ₹10 and sell near ₹75 for each option type.
+            const ce10 = findOptionNearPremium(quotes, 'CE', 10, usedTokens);
+            addLeg(ce10, 'BUY', 2);
+
+            const ce75 = findOptionNearPremium(quotes, 'CE', 75, usedTokens);
             addLeg(ce75, 'SELL', 2);
 
-            // 6. CE Hedge @ 7
-            const ce7 = getBestMatch('CE', 10, usedTokens);
-            addLeg(ce7, 'BUY', 2);
+            const pe10 = findOptionNearPremium(quotes, 'PE', 10, usedTokens);
+            addLeg(pe10, 'BUY', 2);
 
-            // 7. PE Sell @ 75
-            const pe75 = getBestMatch('PE', 75, usedTokens);
+            const pe75 = findOptionNearPremium(quotes, 'PE', 75, usedTokens);
             addLeg(pe75, 'SELL', 2);
-
-            // 8. PE Hedge @ 7
-            const pe7 = getBestMatch('PE', 10, usedTokens);
-            addLeg(pe7, 'BUY', 2);
 
             this.state.selectedStrikes = selectedLegs;
 
