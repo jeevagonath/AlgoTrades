@@ -993,8 +993,8 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
     };
 
     return (
-        <div className="min-h-screen bg-background text-foreground flex flex-col pl-16 font-sans transition-colors duration-300">
-            <aside aria-label="Primary navigation" className="fixed inset-y-0 left-0 z-[60] flex w-16 flex-col items-center gap-2 border-r border-border bg-card py-3">
+        <div className="min-h-screen bg-background text-foreground flex flex-col pl-0 lg:pl-16 font-sans transition-colors duration-300">
+            <aside aria-label="Primary navigation" className="fixed inset-y-0 left-0 z-[60] hidden w-16 flex-col items-center gap-2 border-r border-border bg-card py-3 lg:flex">
                 <button
                     type="button"
                     onClick={() => handleInstrumentChange('NIFTY')}
@@ -1179,18 +1179,16 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                         )}
 
                         <div className="flex items-center gap-1 sm:gap-2">
-                            {selectedInstrument === 'NIFTY' && (
-                                <button
-                                    type="button"
-                                    onClick={() => setShowMobileNav(open => !open)}
-                                    aria-label={showMobileNav ? 'Close navigation menu' : 'Open navigation menu'}
-                                    aria-expanded={showMobileNav}
-                                    aria-controls="mobile-strategy-navigation"
-                                    className="xl:hidden p-2 rounded-lg border border-border bg-card text-slate-600 dark:text-slate-300"
-                                >
-                                    {showMobileNav ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-                                </button>
-                            )}
+                            <button
+                                type="button"
+                                onClick={() => setShowMobileNav(open => !open)}
+                                aria-label={showMobileNav ? 'Close navigation menu' : 'Open navigation menu'}
+                                aria-expanded={showMobileNav}
+                                aria-controls="mobile-strategy-navigation"
+                                className="xl:hidden p-2 rounded-lg border border-border bg-card text-slate-600 dark:text-slate-300"
+                            >
+                                {showMobileNav ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+                            </button>
                                 <button
                                     onClick={toggleTheme}
                                     className="p-1.5 sm:p-2 rounded-lg border bg-card border-border text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800 transition-all"
@@ -1226,28 +1224,78 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                         </div>
                     </div>
                 </div>
-                {showMobileNav && selectedInstrument === 'NIFTY' && (
+                {showMobileNav && (
                     <div id="mobile-strategy-navigation" className="xl:hidden absolute left-3 right-3 top-full mt-2 rounded-xl border border-border bg-card p-2 shadow-xl">
-                        <div className="grid grid-cols-2 gap-2">
-                            {dashboardTabs.map((tab) => (
-                                <button
-                                    key={tab.id}
-                                    type="button"
-                                    onClick={() => {
-                                        setActiveTab(tab.id);
-                                        setShowMobileNav(false);
-                                    }}
-                                    aria-current={activeTab === tab.id ? 'page' : undefined}
-                                    className={`flex items-center gap-2 rounded-lg px-3 py-3 text-left text-xs font-bold transition-colors ${activeTab === tab.id
-                                        ? 'bg-blue-600 text-white'
-                                        : 'bg-background text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                                        }`}
-                                >
-                                    <tab.icon className="h-4 w-4 shrink-0" />
-                                    {tab.label}
-                                </button>
-                            ))}
+                        <div className="grid grid-cols-3 gap-2 lg:hidden">
+                            <button
+                                type="button"
+                                onClick={() => handleInstrumentChange('NIFTY')}
+                                aria-current={selectedInstrument === 'NIFTY' ? 'page' : undefined}
+                                className={`flex flex-col items-center gap-1 rounded-lg px-2 py-3 text-xs font-bold ${selectedInstrument === 'NIFTY' ? 'bg-blue-600 text-white' : 'bg-background text-slate-600 dark:text-slate-300'}`}
+                            >
+                                <BarChart3 className="h-4 w-4" />NIFTY
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => handleInstrumentChange('NIFTY_FUTURES')}
+                                aria-current={selectedInstrument === 'NIFTY_FUTURES' ? 'page' : undefined}
+                                className={`flex flex-col items-center gap-1 rounded-lg px-2 py-3 text-xs font-bold ${selectedInstrument === 'NIFTY_FUTURES' ? 'bg-blue-600 text-white' : 'bg-background text-slate-600 dark:text-slate-300'}`}
+                            >
+                                <Activity className="h-4 w-4" />NIFTY Futures
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => handleInstrumentChange('CRUDE_BREAKOUT')}
+                                aria-current={selectedInstrument === 'CRUDE_BREAKOUT' ? 'page' : undefined}
+                                className={`flex flex-col items-center gap-1 rounded-lg px-2 py-3 text-xs font-bold ${selectedInstrument === 'CRUDE_BREAKOUT' ? 'bg-blue-600 text-white' : 'bg-background text-slate-600 dark:text-slate-300'}`}
+                            >
+                                <Droplet className="h-4 w-4" />Crude
+                            </button>
                         </div>
+                        <div className="mt-2 grid grid-cols-2 gap-2 lg:hidden">
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setShowWorkspacePreferences(true);
+                                    setShowMobileNav(false);
+                                }}
+                                className="flex items-center justify-center gap-2 rounded-lg bg-background px-3 py-3 text-xs font-bold text-slate-600 dark:text-slate-300"
+                            >
+                                <Settings className="h-4 w-4" />Preference
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setShowMobileNav(false);
+                                    handleLogout();
+                                }}
+                                className="flex items-center justify-center gap-2 rounded-lg bg-background px-3 py-3 text-xs font-bold text-slate-600 hover:text-rose-600 dark:text-slate-300"
+                            >
+                                <LogOut className="h-4 w-4" />Logout
+                            </button>
+                        </div>
+                        {selectedInstrument === 'NIFTY' && (
+                            <div className="mt-2 grid grid-cols-2 gap-2">
+                                {dashboardTabs.map((tab) => (
+                                    <button
+                                        key={tab.id}
+                                        type="button"
+                                        onClick={() => {
+                                            setActiveTab(tab.id);
+                                            setShowMobileNav(false);
+                                        }}
+                                        aria-current={activeTab === tab.id ? 'page' : undefined}
+                                        className={`flex items-center gap-2 rounded-lg px-3 py-3 text-left text-xs font-bold transition-colors ${activeTab === tab.id
+                                            ? 'bg-blue-600 text-white'
+                                            : 'bg-background text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                            }`}
+                                    >
+                                        <tab.icon className="h-4 w-4 shrink-0" />
+                                        {tab.label}
+                                    </button>
+                                ))}
+                            </div>
+                        )}
                     </div>
                 )}
             </nav >
