@@ -2,6 +2,11 @@ import { useState } from 'react';
 import { Send, Copy, Trash2, AlertCircle, User } from 'lucide-react';
 import axios from 'axios';
 
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'https://algotradesservice.onrender.com/api')
+    .replace(/\/+$/, '');
+const API_PROXY_URL = `${API_BASE_URL}/proxy`;
+const USER_DETAILS_URL = `${API_BASE_URL}/auth/user`;
+
 const APITester = () => {
     const [apiUrl, setApiUrl] = useState('');
     const [requestBody, setRequestBody] = useState('');
@@ -17,45 +22,33 @@ const APITester = () => {
         setRequestPreview('');
 
         try {
-            // Parse request body
-            let parsedRequest: any = {};
-            if (requestBody.trim()) {
-                try {
-                    parsedRequest = JSON.parse(requestBody);
-                } catch (e) {
-                    setError('Invalid JSON in request body');
-                    setLoading(false);
+            let parsedRequest: Record<string, unknown>;
+            try {
+                const parsedBody: unknown = requestBody.trim() ? JSON.parse(requestBody) : {};
+                if (!parsedBody || typeof parsedBody !== 'object' || Array.isArray(parsedBody)) {
+                    setError('Request body must be a JSON object');
                     return;
                 }
+                parsedRequest = parsedBody as Record<string, unknown>;
+            } catch {
+                setError('Invalid JSON in request body');
+                return;
             }
 
-            // Get user session to inject uid if not provided
-            try {
-                const sessionRes = await axios.get('https://algotradesservice.onrender.com/api/auth/user');
-                const uid = sessionRes.data?.data?.uid;
+            const proxyRequest = {
+                url: apiUrl.trim(),
+                data: parsedRequest
+            };
 
-                // Auto-inject uid if not present in request
-                if (uid && !parsedRequest.uid) {
-                    parsedRequest.uid = uid;
-                }
-            } catch (err) {
-                console.warn('Could not fetch user session for auto-uid injection');
-            }
-
-            // Show request preview
             const requestPreviewData = {
-                targetUrl: apiUrl,
+                targetUrl: API_PROXY_URL,
                 method: 'POST',
-                requestBody: parsedRequest,
-                note: 'Request will be sent via backend proxy with jKey automatically added'
+                requestBody: proxyRequest,
+                note: 'The backend proxy adds uid when missing and injects jKey from the active session'
             };
             setRequestPreview(JSON.stringify(requestPreviewData, null, 2));
 
-            // Send request through backend proxy to avoid CORS
-            const result = await axios.post('https://algotradesservice.onrender.com/api/proxy', {
-                url: apiUrl,
-                data: parsedRequest
-            });
+            const result = await axios.post(API_PROXY_URL, proxyRequest);
 
             // Update request preview with actual request sent by backend
             if (result.data.requestSent) {
@@ -73,7 +66,7 @@ const APITester = () => {
                 errorMessage = 'Network Error: Unable to reach backend server';
                 errorDetails = {
                     code: err.code,
-                    message: 'Make sure your backend server is running on https://algotradesservice.onrender.com',
+                    message: `Make sure your backend server is running at ${API_BASE_URL}`,
                     possibleCauses: [
                         'Backend server is not running',
                         'Backend server is running on a different port',
@@ -81,7 +74,8 @@ const APITester = () => {
                     ]
                 };
             } else if (err.response) {
-                errorMessage = `HTTP ${err.response.status}: ${err.response.statusText}`;
+                const responseMessage = err.response.data?.message;
+                errorMessage = responseMessage || `HTTP ${err.response.status}: ${err.response.statusText}`;
                 errorDetails = {
                     status: err.response.status,
                     statusText: err.response.statusText,
@@ -126,14 +120,14 @@ const APITester = () => {
         try {
             // Show what we're requesting
             const requestInfo = {
-                endpoint: '/api/auth/user',
+                targetUrl: USER_DETAILS_URL,
                 method: 'GET',
                 description: 'Fetching user details from backend (calls Shoonya getUserDetails)'
             };
             setRequestPreview(JSON.stringify(requestInfo, null, 2));
 
             // Call backend to get user details
-            const result = await axios.get('https://algotradesservice.onrender.com/api/auth/user');
+            const result = await axios.get(USER_DETAILS_URL);
 
             // Display response
             setResponse(JSON.stringify(result.data, null, 2));
