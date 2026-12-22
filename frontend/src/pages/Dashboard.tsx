@@ -1,6 +1,6 @@
 import { useEffect, useState, useMemo } from 'react';
 import { calculateChargesForTrade, aggregateCharges } from '@/utils/chargesCalculator';
-import { Activity, ListOrdered, History, Bell, LogOut, TrendingUp, TrendingDown, Clock, Play, Pause, Octagon, Power, Search, Shield, Settings, Save, X, Menu, ChevronDown, BarChart3, CheckCircle2, Circle, RotateCcw, Code, Book } from 'lucide-react';
+import { Activity, ListOrdered, History, Bell, LogOut, TrendingUp, TrendingDown, Clock, Play, Pause, Octagon, Power, Search, Shield, Settings, Save, X, Menu, ChevronDown, BarChart3, CheckCircle2, Circle, RotateCcw, Code, Book, Droplet } from 'lucide-react';
 import { socketService, type SocketStatus } from '@/services/socket.service';
 import { strategyApi, authApi } from '@/services/api.service';
 import { formatTradingViewSymbol, getNiftySpotChartUrl, openTradingViewChart } from '@/utils/tradingview';
@@ -402,6 +402,7 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
     const [selectedInstrument, setSelectedInstrument] = useState<Workspace>(() =>
         getWorkspaceForPreference(readWorkspacePreference(), new Date())
     );
+    const [showWorkspacePreferences, setShowWorkspacePreferences] = useState(false);
     const [showMobileNav, setShowMobileNav] = useState(false);
     const [isOverviewExpanded, setIsOverviewExpanded] = useState(false);
     const [isWideOverview, setIsWideOverview] = useState(() =>
@@ -496,6 +497,7 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
         setShowMobileNav(false);
         setIsOverviewExpanded(false);
         setShowSettings(false);
+        setShowWorkspacePreferences(false);
         setShowPnlModal(false);
         setShowPositionModal(false);
     };
@@ -991,7 +993,70 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
     };
 
     return (
-        <div className="min-h-screen bg-background text-foreground flex flex-col font-sans transition-colors duration-300">
+        <div className="min-h-screen bg-background text-foreground flex flex-col pl-16 font-sans transition-colors duration-300">
+            <aside aria-label="Primary navigation" className="fixed inset-y-0 left-0 z-[60] flex w-16 flex-col items-center gap-2 border-r border-border bg-card py-3">
+                <button
+                    type="button"
+                    onClick={() => handleInstrumentChange('NIFTY')}
+                    aria-label="NIFTY workspace"
+                    aria-current={selectedInstrument === 'NIFTY' ? 'page' : undefined}
+                    title="NIFTY"
+                    className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${selectedInstrument === 'NIFTY'
+                        ? 'bg-blue-600 text-white shadow-lg shadow-blue-900/20'
+                        : 'text-slate-500 hover:bg-slate-100 hover:text-foreground dark:hover:bg-slate-800'
+                        }`}
+                >
+                    <BarChart3 className="h-5 w-5" />
+                </button>
+                <button
+                    type="button"
+                    onClick={() => handleInstrumentChange('NIFTY_FUTURES')}
+                    aria-label="NIFTY Futures workspace"
+                    aria-current={selectedInstrument === 'NIFTY_FUTURES' ? 'page' : undefined}
+                    title="NIFTY Futures"
+                    className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${selectedInstrument === 'NIFTY_FUTURES'
+                        ? 'bg-blue-600 text-white shadow-lg shadow-blue-900/20'
+                        : 'text-slate-500 hover:bg-slate-100 hover:text-foreground dark:hover:bg-slate-800'
+                        }`}
+                >
+                    <Activity className="h-5 w-5" />
+                </button>
+                <button
+                    type="button"
+                    onClick={() => handleInstrumentChange('CRUDE_BREAKOUT')}
+                    aria-label="Crude workspace"
+                    aria-current={selectedInstrument === 'CRUDE_BREAKOUT' ? 'page' : undefined}
+                    title="Crude"
+                    className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${selectedInstrument === 'CRUDE_BREAKOUT'
+                        ? 'bg-blue-600 text-white shadow-lg shadow-blue-900/20'
+                        : 'text-slate-500 hover:bg-slate-100 hover:text-foreground dark:hover:bg-slate-800'
+                        }`}
+                >
+                    <Droplet className="h-5 w-5" />
+                </button>
+                <button
+                    type="button"
+                    onClick={() => setShowWorkspacePreferences(true)}
+                    aria-label="Workspace preference"
+                    aria-expanded={showWorkspacePreferences}
+                    title="Preference"
+                    className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${showWorkspacePreferences
+                        ? 'bg-blue-600 text-white shadow-lg shadow-blue-900/20'
+                        : 'text-slate-500 hover:bg-slate-100 hover:text-foreground dark:hover:bg-slate-800'
+                        }`}
+                >
+                    <Settings className="h-5 w-5" />
+                </button>
+                <button
+                    type="button"
+                    onClick={handleLogout}
+                    aria-label="Logout"
+                    title="Logout"
+                    className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/30 dark:hover:text-rose-400"
+                >
+                    <LogOut className="h-5 w-5" />
+                </button>
+            </aside>
             {/* Minimalist Top Navigation */}
             <nav className="sticky top-0 z-50 bg-card/80 backdrop-blur-md border-b border-border transition-colors duration-300">
                 <div className="max-w-[1600px] mx-auto px-3 sm:px-6 min-h-16 py-2 sm:py-0 flex items-center justify-between gap-2">
@@ -1157,13 +1222,6 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                                     title="API Documentation"
                                 >
                                     <Book className="w-4 h-4" />
-                                </button>
-                                <button
-                                    onClick={handleLogout}
-                                    className="hidden xl:flex items-center gap-1.5 px-3 py-2 text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 transition-colors text-[10px] font-bold uppercase tracking-wider"
-                                >
-                                    <LogOut className="w-3.5 h-3.5" />
-                                    Logout
                                 </button>
                         </div>
                     </div>
@@ -1373,24 +1431,41 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                 </div>
             )}
 
-            <main className="flex-1 max-w-[1600px] mx-auto w-full p-3 sm:p-6 space-y-6 relative z-10">
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-card border border-border rounded-xl p-3 shadow-sm">
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
-                        <div>
-                            <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400 dark:text-slate-500">Market</div>
-                            <div className="text-sm font-bold text-foreground mt-1">Choose a strategy workspace</div>
+            {showWorkspacePreferences && (
+                <div
+                    className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-sm"
+                    onClick={() => setShowWorkspacePreferences(false)}
+                >
+                    <div
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="workspace-preference-title"
+                        className="w-full max-w-md space-y-5 rounded-2xl border border-border bg-card p-6 shadow-2xl"
+                        onClick={event => event.stopPropagation()}
+                    >
+                        <div className="flex items-center justify-between">
+                            <h2 id="workspace-preference-title" className="text-lg font-bold text-foreground">Workspace preference</h2>
+                            <button
+                                type="button"
+                                onClick={() => setShowWorkspacePreferences(false)}
+                                aria-label="Close workspace preferences"
+                                className="rounded-lg p-2 text-slate-500 transition-colors hover:bg-background hover:text-foreground"
+                            >
+                                <X className="h-5 w-5" />
+                            </button>
                         </div>
-                        <label className="flex items-center gap-2 text-[10px] font-bold text-slate-500 dark:text-slate-400">
-                           <select
+                        <label className="block space-y-2 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                            <span>Default workspace</span>
+                            <select
                                 aria-label="Default workspace preference"
                                 value={workspacePreference}
                                 onChange={event => {
                                     const preference = event.target.value as WorkspacePreference;
                                     setWorkspacePreference(preference);
                                     setSelectedInstrument(getWorkspaceForPreference(preference, new Date()));
-                                    setShowMobileNav(false);
+                                    setShowWorkspacePreferences(false);
                                 }}
-                                className="max-w-56 rounded-lg border border-border bg-background px-2.5 py-2 text-xs font-semibold text-foreground outline-none focus:border-blue-500"
+                                className="w-full rounded-lg border border-border bg-background px-3 py-2.5 text-sm font-semibold text-foreground outline-none focus:border-blue-500"
                             >
                                 <option value="NIFTY">NIFTY by default</option>
                                 <option value="NIFTY_FUTURES">NIFTY Futures by default</option>
@@ -1399,46 +1474,10 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                             </select>
                         </label>
                     </div>
-                    <div className="inline-flex items-center gap-1 rounded-xl border border-border bg-background p-1" role="tablist" aria-label="Strategy market">
-                        <button
-                            type="button"
-                            role="tab"
-                            aria-selected={selectedInstrument === 'NIFTY'}
-                            onClick={() => handleInstrumentChange('NIFTY')}
-                            className={`px-5 py-2 rounded-lg text-xs font-bold transition-colors ${selectedInstrument === 'NIFTY'
-                                ? 'bg-blue-600 text-white shadow-sm'
-                                : 'text-slate-500 dark:text-slate-400 hover:text-foreground hover:bg-card'
-                                }`}
-                        >
-                            NIFTY
-                        </button>
-                        <button
-                            type="button"
-                            role="tab"
-                            aria-selected={selectedInstrument === 'NIFTY_FUTURES'}
-                            onClick={() => handleInstrumentChange('NIFTY_FUTURES')}
-                            className={`px-5 py-2 rounded-lg text-xs font-bold transition-colors ${selectedInstrument === 'NIFTY_FUTURES'
-                                ? 'bg-blue-600 text-white shadow-sm'
-                                : 'text-slate-500 dark:text-slate-400 hover:text-foreground hover:bg-card'
-                                }`}
-                        >
-                            NIFTY Futures
-                        </button>
-                        <button
-                            type="button"
-                            role="tab"
-                            aria-selected={selectedInstrument === 'CRUDE_BREAKOUT'}
-                            onClick={() => handleInstrumentChange('CRUDE_BREAKOUT')}
-                            className={`px-5 py-2 rounded-lg text-xs font-bold transition-colors ${selectedInstrument === 'CRUDE_BREAKOUT'
-                                ? 'bg-blue-600 text-white shadow-sm'
-                                : 'text-slate-500 dark:text-slate-400 hover:text-foreground hover:bg-card'
-                                }`}
-                        >
-                            Crude 5–6 PM
-                        </button>
-                    </div>
                 </div>
+            )}
 
+            <main className="flex-1 max-w-[1600px] mx-auto w-full p-3 sm:p-6 space-y-6 relative z-10">
                 {selectedInstrument === 'NIFTY' ? (
                     <div className="space-y-6">
                 {/* Header Info Row with Metrics */}
