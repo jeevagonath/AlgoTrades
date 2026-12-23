@@ -1,6 +1,6 @@
 import { useEffect, useState, useMemo } from 'react';
 import { calculateChargesForTrade, aggregateCharges } from '@/utils/chargesCalculator';
-import { Activity, ListOrdered, History, Bell, LogOut, TrendingUp, TrendingDown, Clock, Play, Pause, Octagon, Power, Search, Shield, Settings, Save, X, Menu, ChevronDown, BarChart3, CheckCircle2, Circle, RotateCcw, Code, Book, Droplet } from 'lucide-react';
+import { Activity, ListOrdered, History, Bell, LogOut, TrendingUp, TrendingDown, Clock, Play, Pause, Octagon, Power, Search, Shield, Settings, Save, X, Menu, ChevronDown, BarChart3, CheckCircle2, Circle, RotateCcw, Code, Book, Droplet, Layers3 } from 'lucide-react';
 import { socketService, type SocketStatus } from '@/services/socket.service';
 import { strategyApi, authApi } from '@/services/api.service';
 import { formatTradingViewSymbol, getNiftySpotChartUrl, openTradingViewChart } from '@/utils/tradingview';
@@ -13,6 +13,7 @@ import { OptionChain } from '@/components/OptionChain';
 import { IndicesWidget } from '@/components/IndicesWidget';
 import { NiftyWeeklyWorkspace } from '@/components/NiftyWeeklyWorkspace';
 import { CrudeBreakoutWorkspace } from '@/components/CrudeBreakoutWorkspace';
+import AllStrategiesPnl from '@/pages/AllStrategiesPnl';
 import { useTheme } from '@/hooks/useTheme';
 import { Sun, Moon } from 'lucide-react';
 import APITester from './APITester';
@@ -406,7 +407,7 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
     const [nextWeekExpiry, setNextWeekExpiry] = useState<string>('');
     const [isExpiryDay, setIsExpiryDay] = useState(false);
 
-    const [activeTab, setActiveTab] = useState<'positions' | 'orders' | 'logs' | 'alerts' | 'pnl' | 'api' | 'option-chain'>('positions');
+    const [activeTab, setActiveTab] = useState<'positions' | 'orders' | 'logs' | 'alerts' | 'pnl' | 'all-pnl' | 'api' | 'option-chain'>('positions');
     const [workspacePreference, setWorkspacePreference] = useState<WorkspacePreference>(readWorkspacePreference);
     const [selectedInstrument, setSelectedInstrument] = useState<Workspace>(() =>
         getWorkspaceForPreference(readWorkspacePreference(), new Date())
@@ -503,6 +504,7 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
 
     const handleInstrumentChange = (instrument: Workspace) => {
         setSelectedInstrument(instrument);
+        setActiveTab('positions');
         setShowMobileNav(false);
         setIsOverviewExpanded(false);
         setShowSettings(false);
@@ -791,17 +793,10 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                 try {
                     const API_URL = import.meta.env.VITE_API_BASE_URL || 'https://algotradesservice.onrender.com/api';
 
-                    // Add 1 day buffer to end date to include today's trades
-                    const adjustedEnd = new Date(endDate);
-                    adjustedEnd.setDate(adjustedEnd.getDate() + 1);
-                    const adjustedEndStr = adjustedEnd.toISOString().split('T')[0];
-
-                    console.log('📅 Fetching P&L from:', startDate, 'to:', adjustedEndStr);
-
                     // Fetch daily P&L and trade history (with position_history_log) in parallel
                     const [dailyRes, historyRes] = await Promise.all([
-                        fetch(`${API_URL}/analytics/daily-pnl?startDate=${startDate}&endDate=${adjustedEndStr}`),
-                        fetch(`${API_URL}/analytics/trade-history?startDate=${startDate}&endDate=${adjustedEndStr}`)
+                        fetch(`${API_URL}/analytics/daily-pnl?startDate=${startDate}&endDate=${endDate}&strategy=NIFTY_OPTIONS`),
+                        fetch(`${API_URL}/analytics/trade-history?startDate=${startDate}&endDate=${endDate}&strategy=NIFTY_OPTIONS`)
                     ]);
 
                     const [dailyData, historyData] = await Promise.all([
@@ -1038,6 +1033,22 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                         }`}
                 >
                     <Droplet className="h-5 w-5" />
+                </button>
+                <button
+                    type="button"
+                    onClick={() => {
+                        setActiveTab('all-pnl');
+                        setShowMobileNav(false);
+                    }}
+                    aria-label="All strategies P&L analytics"
+                    aria-current={activeTab === 'all-pnl' ? 'page' : undefined}
+                    title="All strategies P&L"
+                    className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${activeTab === 'all-pnl'
+                        ? 'bg-blue-600 text-white shadow-lg shadow-blue-900/20'
+                        : 'text-slate-500 hover:bg-slate-100 hover:text-foreground dark:hover:bg-slate-800'
+                        }`}
+                >
+                    <Layers3 className="h-5 w-5" />
                 </button>
                 <button
                     type="button"
@@ -1279,6 +1290,17 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                                 <LogOut className="h-4 w-4" />Logout
                             </button>
                         </div>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setActiveTab('all-pnl');
+                                setShowMobileNav(false);
+                            }}
+                            aria-current={activeTab === 'all-pnl' ? 'page' : undefined}
+                            className={`mt-2 flex w-full items-center justify-center gap-2 rounded-lg px-3 py-3 text-xs font-bold ${activeTab === 'all-pnl' ? 'bg-blue-600 text-white' : 'bg-background text-slate-600 dark:text-slate-300'}`}
+                        >
+                            <Layers3 className="h-4 w-4" />All Strategies P&amp;L
+                        </button>
                         {selectedInstrument === 'NIFTY' && (
                             <div className="mt-2 grid grid-cols-2 gap-2">
                                 {dashboardTabs.map((tab) => (
@@ -1531,7 +1553,9 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
             )}
 
             <main className="flex-1 max-w-[1800px] mx-auto w-full p-3 sm:p-6 space-y-6 relative z-10">
-                {selectedInstrument === 'NIFTY' ? (
+                {activeTab === 'all-pnl' ? (
+                    <AllStrategiesPnl />
+                ) : selectedInstrument === 'NIFTY' ? (
                     <div className="space-y-6">
                 {/* Header Info Row with Metrics */}
                 <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">

@@ -109,9 +109,9 @@ const endpoints: Endpoint[] = [
     },
 
     // Analytics
-    { method: 'GET', path: '/api/analytics/summary', description: 'Get PnL summary metrics.', category: 'Analytics', isTestable: true },
-    { method: 'GET', path: '/api/analytics/daily-pnl', description: 'Get daily PnL history for heatmap.', category: 'Analytics', isTestable: true },
-    { method: 'GET', path: '/api/analytics/trade-history', description: 'Get detailed trade history.', category: 'Analytics', isTestable: true },
+    { method: 'GET', path: '/api/analytics/summary', description: 'Get PnL summary metrics. Optional strategy=NIFTY_OPTIONS limits results to the legacy NIFTY Options strategy.', category: 'Analytics', isTestable: true },
+    { method: 'GET', path: '/api/analytics/daily-pnl', description: 'Get daily PnL history for heatmap. Optional strategy=NIFTY_OPTIONS limits results to the legacy NIFTY Options strategy.', category: 'Analytics', isTestable: true },
+    { method: 'GET', path: '/api/analytics/trade-history', description: 'Get detailed trade history. Optional strategy=NIFTY_OPTIONS limits results to the legacy NIFTY Options strategy.', category: 'Analytics', isTestable: true },
     { method: 'GET', path: '/api/analytics/intraday-pnl', description: 'Get intraday PnL snapshots.', category: 'Analytics', isTestable: true },
 
     // System

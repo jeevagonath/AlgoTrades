@@ -276,9 +276,7 @@ class NiftyWeeklyEngine {
         const trades = rows
             .map((row: any) => {
                 const data = row.data || {};
-                const grossPnl = Number.isFinite(Number(data.netPnl))
-                    ? Number(data.netPnl)
-                    : Number(data.realizedPnl || 0) + Number(data.unrealizedPnl || 0);
+                const grossPnl = Number(data.realizedPnl || 0) + Number(data.unrealizedPnl || 0);
                 const charges = Number(data.estimatedCharges || 0);
                 return {
                     weeklyExpiry: row.weekly_expiry,

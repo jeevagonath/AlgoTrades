@@ -135,7 +135,7 @@ export default function PnL() {
         setLoading(true);
         try {
             const API_URL = import.meta.env.VITE_API_BASE_URL || 'https://algotradesservice.onrender.com/api';
-            const params  = `startDate=${startDate}&endDate=${endDate}&isVirtual=${isVirtual}`;
+            const params  = `startDate=${startDate}&endDate=${endDate}&isVirtual=${isVirtual}&strategy=NIFTY_OPTIONS`;
 
             const [dailyRes, summaryRes, historyRes] = await Promise.all([
                 fetch(`${API_URL}/analytics/daily-pnl?${params}`),

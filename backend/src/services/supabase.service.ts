@@ -767,6 +767,7 @@ export const db = {
         startDate?: string;
         endDate?: string;
         isVirtual?: boolean;
+        strategy?: string;
     }) {
         try {
             let query = supabase
@@ -788,6 +789,9 @@ export const db = {
             if (filters.isVirtual !== undefined) {
                 query = query.eq('is_virtual', filters.isVirtual);
             }
+            if (filters.strategy === 'NIFTY_OPTIONS') {
+                query = query.or('strategy.is.null,strategy.eq.NIFTY_OPTIONS');
+            }
 
             const { data, error } = await query;
 
@@ -807,6 +811,7 @@ export const db = {
         startDate?: string;
         endDate?: string;
         isVirtual?: boolean;
+        strategy?: string;
     }) {
         try {
             let query = supabase
@@ -823,6 +828,9 @@ export const db = {
             }
             if (filters.isVirtual !== undefined) {
                 query = query.eq('is_virtual', filters.isVirtual);
+            }
+            if (filters.strategy === 'NIFTY_OPTIONS') {
+                query = query.or('strategy.is.null,strategy.eq.NIFTY_OPTIONS');
             }
 
             const { data, error } = await query;
@@ -893,6 +901,7 @@ export const db = {
         startDate?: string;
         endDate?: string;
         isVirtual?: boolean;
+        strategy?: string;
     }) {
         try {
             let query = supabase
@@ -909,6 +918,9 @@ export const db = {
             }
             if (filters.isVirtual !== undefined) {
                 query = query.eq('is_virtual', filters.isVirtual);
+            }
+            if (filters.strategy === 'NIFTY_OPTIONS') {
+                query = query.or('strategy.is.null,strategy.eq.NIFTY_OPTIONS');
             }
 
             const { data, error } = await query;

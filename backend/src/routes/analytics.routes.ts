@@ -5,16 +5,18 @@ export async function analyticsRoutes(app: FastifyInstance) {
     // Get trade history with filters
     app.get('/trade-history', async (request, reply) => {
         try {
-            const { startDate, endDate, isVirtual } = request.query as {
+            const { startDate, endDate, isVirtual, strategy } = request.query as {
                 startDate?: string;
                 endDate?: string;
                 isVirtual?: string;
+                strategy?: string;
             };
 
             const filters = {
                 startDate,
                 endDate,
-                isVirtual: isVirtual === 'true' ? true : isVirtual === 'false' ? false : undefined
+                isVirtual: isVirtual === 'true' ? true : isVirtual === 'false' ? false : undefined,
+                strategy
             };
 
             const data = await db.getTradeHistory(filters);
@@ -27,16 +29,18 @@ export async function analyticsRoutes(app: FastifyInstance) {
     // Get daily P&L aggregated data for calendar heatmap
     app.get('/daily-pnl', async (request, reply) => {
         try {
-            const { startDate, endDate, isVirtual } = request.query as {
+            const { startDate, endDate, isVirtual, strategy } = request.query as {
                 startDate?: string;
                 endDate?: string;
                 isVirtual?: string;
+                strategy?: string;
             };
 
             const filters = {
                 startDate,
                 endDate,
-                isVirtual: isVirtual === 'true' ? true : isVirtual === 'false' ? false : undefined
+                isVirtual: isVirtual === 'true' ? true : isVirtual === 'false' ? false : undefined,
+                strategy
             };
 
             const data = await db.getDailyPnL(filters);
@@ -49,16 +53,18 @@ export async function analyticsRoutes(app: FastifyInstance) {
     // Get P&L summary metrics
     app.get('/summary', async (request, reply) => {
         try {
-            const { startDate, endDate, isVirtual } = request.query as {
+            const { startDate, endDate, isVirtual, strategy } = request.query as {
                 startDate?: string;
                 endDate?: string;
                 isVirtual?: string;
+                strategy?: string;
             };
 
             const filters = {
                 startDate,
                 endDate,
-                isVirtual: isVirtual === 'true' ? true : isVirtual === 'false' ? false : undefined
+                isVirtual: isVirtual === 'true' ? true : isVirtual === 'false' ? false : undefined,
+                strategy
             };
 
             const data = await db.getPnLSummary(filters);
