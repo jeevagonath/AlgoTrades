@@ -1064,6 +1064,7 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                     <Settings className="h-5 w-5" />
                 </button>
                 <button
+                style={{ display: 'none'}}
                     type="button"
                     onClick={handleLogout}
                     aria-label="Logout"
@@ -1704,7 +1705,7 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                         <ChevronDown className={`h-5 w-5 text-slate-500 transition-transform ${isOverviewExpanded ? 'rotate-180' : ''}`} />
                     </summary>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
-                    <div className="min-w-0 min-h-[120px] bg-card border border-border rounded-xl p-4 shadow-sm flex flex-col justify-center">
+                    <div className="min-w-0 min-h-[80px] bg-card border border-border rounded-xl p-4 shadow-sm flex flex-col justify-center">
                         <div className="flex items-center justify-between mb-1">
                             <div className="flex items-center gap-2 min-w-0">
                                 <Activity className="w-3.5 h-3.5 shrink-0 text-blue-500" />
@@ -1720,7 +1721,7 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                         <div className="truncate text-sm font-bold text-slate-700 dark:text-slate-300" title={engineActivity}>{engineActivity || 'Ready'}</div>
                     </div>
 
-                    <div className="min-w-0 min-h-[120px] bg-card border border-border rounded-xl p-4 shadow-sm flex flex-col justify-center">
+                    <div className="min-w-0 min-h-[80px] bg-card border border-border rounded-xl p-4 shadow-sm flex flex-col justify-center">
                         <div className="flex items-center gap-2 mb-1">
                             <Clock className="w-3.5 h-3.5 shrink-0 text-slate-400 dark:text-slate-500" />
                             <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">Next Task</span>
@@ -1731,7 +1732,7 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                         </div>
                     </div>
 
-                    <div className="min-w-0 min-h-[120px] bg-card border border-border rounded-xl p-4 shadow-sm flex flex-col justify-center">
+                    <div className="min-w-0 min-h-[80px] bg-card border border-border rounded-xl p-4 shadow-sm flex flex-col justify-center">
                         <div className="flex items-center justify-between mb-1">
                             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">Required Margin</span>
                             <Shield className="w-3.5 h-3.5 shrink-0 text-blue-500" />
@@ -1741,7 +1742,7 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                         </div>
                     </div>
 
-                    <div className="min-w-0 min-h-[120px] bg-card border border-border rounded-xl p-4 shadow-sm flex flex-col justify-center">
+                    <div className="min-w-0 min-h-[80px] bg-card border border-border rounded-xl p-4 shadow-sm flex flex-col justify-center">
                         <div className="flex items-center justify-between mb-1">
                             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">Original Margin</span>
                             <CheckCircle2 className={`w-3.5 h-3.5 shrink-0 ${availableMargin < requiredMargin ? 'text-rose-500' : 'text-emerald-500'}`} />

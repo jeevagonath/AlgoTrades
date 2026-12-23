@@ -107,7 +107,7 @@ export const IndicesWidget = () => {
 
     return (
         <>
-            <div className="min-w-0 min-h-[120px] bg-card border border-border rounded-xl p-4 shadow-sm flex items-center">
+            <div className="min-w-0 min-h-[80px] bg-card border border-border rounded-xl p-4 shadow-sm flex items-center">
                 {niftyData ? (
                     <TickerItem
                         label="NIFTY 50"
@@ -119,7 +119,7 @@ export const IndicesWidget = () => {
                 )}
             </div>
 
-            <div className="min-w-0 min-h-[120px] bg-card border border-border rounded-xl p-4 shadow-sm flex items-center">
+            <div className="min-w-0 min-h-[80px] bg-card border border-border rounded-xl p-4 shadow-sm flex items-center">
                 {vixData ? (
                     <TickerItem
                         label="INDIA VIX"
