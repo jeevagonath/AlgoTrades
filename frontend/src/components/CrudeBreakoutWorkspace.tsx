@@ -1,6 +1,6 @@
 
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Activity, Clock3, Play, Power, Save, Shield, Square } from 'lucide-react';
 import { crudeBreakoutApi } from '@/services/api.service';
 import { socketService } from '@/services/socket.service';
@@ -212,6 +212,7 @@ export function CrudeBreakoutWorkspace() {
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState('');
+    const marginRefreshOnMount = useRef(false);
     const day = engine?.day || null;
     const quoteAge = day?.lastPriceAt ? Date.now() - Date.parse(day.lastPriceAt) : Number.POSITIVE_INFINITY;
     const quoteIsLive = day?.priceSource === 'WEBSOCKET'
@@ -249,7 +250,23 @@ export function CrudeBreakoutWorkspace() {
     }, []);
 
     useEffect(() => {
-        void refresh();
+        const refreshOnPageLoad = async () => {
+            await refresh();
+            try {
+                const state = await crudeBreakoutApi.refreshMargin();
+                setEngine(state);
+                setConfig(state.config);
+                setOverrideText(JSON.stringify(state.config.SESSION_OVERRIDES || {}, null, 2));
+            } catch (requestError) {
+                setError(requestError instanceof Error ? requestError.message : String(requestError));
+            }
+        };
+        if (marginRefreshOnMount.current) {
+            void refresh();
+        } else {
+            marginRefreshOnMount.current = true;
+            void refreshOnPageLoad();
+        }
         const timer = window.setInterval(() => { void refresh(); }, 10_000);
         const handleState = (state: CrudeEngine) => {
             setEngine(state);

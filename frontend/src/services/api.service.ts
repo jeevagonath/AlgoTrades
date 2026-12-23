@@ -186,6 +186,10 @@ export const crudeBreakoutApi = {
         const response = await apiClient.get('/crude-breakout/state');
         return response.data.data;
     },
+    refreshMargin: async () => {
+        const response = await apiClient.post('/crude-breakout/margin/refresh');
+        return response.data.data;
+    },
     getLogs: async () => {
         const response = await apiClient.get('/crude-breakout/logs');
         return response.data.data;

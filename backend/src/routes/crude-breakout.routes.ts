@@ -7,6 +7,15 @@ export async function crudeBreakoutRoutes(app: FastifyInstance) {
         data: crudeOilBreakoutEngine.getState()
     }));
 
+    app.post('/margin/refresh', async (_request, reply) => {
+        try {
+            return { status: 'success', data: await crudeOilBreakoutEngine.refreshMargin() };
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            return reply.code(500).send({ status: 'error', message });
+        }
+    });
+
     app.get('/logs', async () => ({
         status: 'success',
         data: await crudeOilBreakoutEngine.getLogs()

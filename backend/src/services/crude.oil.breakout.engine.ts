@@ -199,7 +199,6 @@ const BROKER_SYNC_INTERVAL_MS = 10_000;
 const CONTRACT_RETRY_INTERVAL_MS = 30_000;
 const REFERENCE_PREVIEW_INTERVAL_MS = 30_000;
 const REFERENCE_RETRY_INTERVAL_MS = 30_000;
-const CRUDE_MARGIN_REFRESH_INTERVAL_MS = 30_000;
 const CRUDE_TRAILING_REFRESH_INTERVAL_MS = 30_000;
 const CRUDE_TRAILING_BREAKEVEN_OFFSET = 2;
 const CRUDE_TRAILING_ATR_PERIOD = 14;
@@ -399,7 +398,6 @@ class CrudeOilBreakoutEngine {
     private lastContractAttemptAt = 0;
     private lastReferencePreviewAt = 0;
     private lastReferenceAttemptAt = 0;
-    private lastMarginRefreshAt = 0;
     private lastTrailingRefreshAt = 0;
     private lastBreakevenAttemptAt = 0;
     private lastPersistAt = 0;
@@ -463,6 +461,14 @@ class CrudeOilBreakoutEngine {
 
     getState(): CrudeEngineState {
         return JSON.parse(JSON.stringify(this.state)) as CrudeEngineState;
+    }
+
+    async refreshMargin(): Promise<CrudeEngineState> {
+        if (this.state.day?.contract) {
+            await this.refreshCrudeMargin(this.state.day);
+            this.emitState();
+        }
+        return this.getState();
     }
 
     async getLogs() {
@@ -785,7 +791,6 @@ class CrudeOilBreakoutEngine {
 
             if (this.state.day && ['ENTERING', 'ACTIVE', 'EXITING'].includes(this.state.day.status)) {
                 if (this.state.day.mode === 'LIVE') await this.reconcileLiveDay(this.state.day);
-                await this.refreshCrudeMargin(this.state.day);
                 if (this.state.day.status === 'ACTIVE') {
                     await this.refreshActivePrice(this.state.day);
                     if (this.state.day.status === 'ACTIVE') {
@@ -838,7 +843,6 @@ class CrudeOilBreakoutEngine {
             }
             await this.rearmOppositeTradeIfEligible(day, now, nowMinutes);
             if (!await this.ensureMarketContract(day)) return;
-            await this.refreshCrudeMargin(day);
             if (nowMinutes >= 17 * 60 && nowMinutes < 18 * 60) {
                 day.breakoutStatus = 'Building 17:00–18:00 IST reference; MCX price feed is active';
                 await this.refreshReferencePreview(day);
@@ -1251,6 +1255,7 @@ class CrudeOilBreakoutEngine {
                 this.setLevels(day, triggerPrice);
                 day.status = 'ACTIVE';
                 await this.persistDay('ACTIVE');
+                await this.refreshCrudeMargin(day);
                 await this.log(day.tradeDate, 'info',
                     `[VIRTUAL] ${direction} ${day.contract.symbol} ${quantity} units at ₹${triggerPrice.toFixed(2)}; SL ₹${day.stopLoss.toFixed(2)}, target ₹${day.target.toFixed(2)}`);
             }
@@ -1359,6 +1364,7 @@ class CrudeOilBreakoutEngine {
             day.status = 'COMPLETE';
             throw error;
         }
+        await this.refreshCrudeMargin(day);
     }
 
     private async checkLivePreconditions(day: CrudeDay): Promise<void> {
@@ -1412,9 +1418,7 @@ class CrudeOilBreakoutEngine {
     }
 
     private async refreshCrudeMargin(day: CrudeDay): Promise<void> {
-        const now = Date.now();
-        if (!day.contract || now - this.lastMarginRefreshAt < CRUDE_MARGIN_REFRESH_INTERVAL_MS) return;
-        this.lastMarginRefreshAt = now;
+        if (!day.contract) return;
 
         const setMarginError = async (message: string): Promise<void> => {
             const changed = day.marginError !== message;
@@ -1533,6 +1537,7 @@ class CrudeOilBreakoutEngine {
         await this.persistDay(day.status);
         await this.log(day.tradeDate, 'info',
             `${order.role || 'Crude'} ${priceType} order accepted (${order.tag}, ${order.orderId}), qty ${order.quantity} at ₹${order.price.toFixed(2)}`);
+        if (order.role === 'ENTRY') await this.refreshCrudeMargin(day);
     }
 
     private syncLiveOrder(
