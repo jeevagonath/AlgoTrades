@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { socketService } from './socket.service';
 import { shoonya } from './shoonya.service';
 import { db } from './supabase.service';
+import { getCrudeMarginValues } from './crude.oil.breakout.margin';
 import { summarizeTradeBookFills, type TradeBookFill } from './tradebook.reconcile';
 import {
     calculateCrudeLevels,
@@ -1399,13 +1400,7 @@ class CrudeOilBreakoutEngine {
         if (marginResponse?.stat !== 'Ok' || limitsResponse?.stat !== 'Ok') {
             throw new Error(`Shoonya could not confirm Crude margin: ${marginResponse?.emsg || limitsResponse?.emsg || 'incomplete response'}`);
         }
-        const required = Number(marginResponse.basket_margin || marginResponse.margin_used);
-        const available = Number(limitsResponse.cash || 0)
-            + Number(limitsResponse.payin || 0)
-            + Number(limitsResponse.collateral || limitsResponse.collat || 0);
-        if (!Number.isFinite(required) || required <= 0 || !Number.isFinite(available)) {
-            throw new Error('Shoonya returned invalid available/required margin values');
-        }
+        const { required, available } = getCrudeMarginValues(order, marginResponse, limitsResponse);
         day.requiredMargin = required;
         day.availableMargin = available;
         await this.persistDay('ENTERING');
@@ -1454,13 +1449,7 @@ class CrudeOilBreakoutEngine {
             if (marginResponse?.stat !== 'Ok' || limitsResponse?.stat !== 'Ok') {
                 throw new Error(marginResponse?.emsg || limitsResponse?.emsg || 'Shoonya returned an incomplete response');
             }
-            required = Number(marginResponse.basket_margin ?? marginResponse.margin_used);
-            available = Number(limitsResponse.cash || 0)
-                + Number(limitsResponse.payin || 0)
-                + Number(limitsResponse.collateral || limitsResponse.collat || 0);
-            if (!Number.isFinite(required) || required <= 0 || !Number.isFinite(available)) {
-                throw new Error('Shoonya returned invalid available/required margin values');
-            }
+            ({ required, available } = getCrudeMarginValues(order, marginResponse, limitsResponse));
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             await setMarginError(`Crude margin unavailable: ${message}`);
