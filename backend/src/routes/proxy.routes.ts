@@ -3,6 +3,15 @@ import { shoonya } from '../services/shoonya.service';
 import { nseService } from '../services/nse.service';
 import axios from 'axios';
 
+function isOptionChainUrl(url: unknown): url is string {
+    if (typeof url !== 'string') return false;
+    try {
+        return new URL(url).pathname.replace(/\/+$/, '').toLowerCase().endsWith('/getoptionchain');
+    } catch {
+        return false;
+    }
+}
+
 export async function proxyRoutes(app: FastifyInstance) {
     // NSE Nifty contracts proxy — returns raw option-chain-contract-info data
     // (includes expiryDates, lot size, etc.)
@@ -72,6 +81,13 @@ export async function proxyRoutes(app: FastifyInstance) {
                     'Content-Type': 'application/x-www-form-urlencoded',
                 },
             });
+            if (isOptionChainUrl(url)) {
+                console.info('[Proxy] Shoonya GetOptionChain response:', JSON.stringify({
+                    url,
+                    httpStatus: response.status,
+                    data: response.data
+                }, null, 2));
+            }
 
             return {
                 status: 'success',
@@ -82,6 +98,13 @@ export async function proxyRoutes(app: FastifyInstance) {
             console.error('Proxy error:', err.message);
 
             if (err.response) {
+                if (isOptionChainUrl(url)) {
+                    console.error('[Proxy] Shoonya GetOptionChain error response:', JSON.stringify({
+                        url,
+                        httpStatus: err.response.status,
+                        data: err.response.data
+                    }, null, 2));
+                }
                 // Return detailed error from Shoonya API
                 const errorData = {
                     status: 'error',
