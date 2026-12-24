@@ -49,3 +49,40 @@ test('closed positions do not incur projected exit-side charges', () => {
     assert.ok(result.charges > 0);
     assert.equal(result.netPnl, result.realizedPnl);
 });
+
+test('estimates current published charges for the shown two-lot futures and options portfolio', () => {
+    const result = calculatePortfolioPnl([
+        {
+            type: 'FUT',
+            entryPrice: 25460,
+            ltp: 25319,
+            openedQuantity: 130,
+            exitedQuantity: 0,
+            exitPrice: 0,
+            entryOrderCount: 1,
+            exitOrderCount: 0
+        },
+        {
+            type: 'PE',
+            entryPrice: 125.35,
+            ltp: 196.2,
+            openedQuantity: 130,
+            exitedQuantity: 0,
+            exitPrice: 0,
+            entryOrderCount: 1,
+            exitOrderCount: 0
+        },
+        {
+            type: 'PE',
+            entryPrice: 180.7,
+            ltp: 269.75,
+            openedQuantity: 130,
+            exitedQuantity: 0,
+            exitPrice: 0,
+            entryOrderCount: 1,
+            exitOrderCount: 0
+        }
+    ]);
+
+    assert.ok(result.charges > 2000 && result.charges < 2050);
+});

@@ -494,7 +494,11 @@ export function NiftyWeeklyWorkspace() {
                                 <div className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-4">
                                     <SmallMetric label="Realized" value={formatMoney(activeRun.realizedPnl)} />
                                     <SmallMetric label="Unrealized" value={formatMoney(activeRun.unrealizedPnl)} />
-                                    <SmallMetric label="Est. charges" value={formatMoney(activeRun.estimatedCharges)} />
+                                    <SmallMetric
+                                        label="Est. charges incl. exit"
+                                        value={formatMoney(activeRun.estimatedCharges)}
+                                        note="Includes estimated close at current prices."
+                                    />
                                     <SmallMetric label="Exit trigger" value={activeRun.reason || 'Target / stop'} />
                                 </div>
                                 <div className="overflow-x-auto">
@@ -719,16 +723,17 @@ function MetricCard({ label, value, className = '' }: { label: string; value: st
     return (
         <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
             <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">{label}</div>
-            <div className={`mt-2 text-lg font-black text-foreground ${className}`}>{value}</div>
+            <div className={`mt-2 text-lg font-black ${className || 'text-foreground'}`}>{value}</div>
         </div>
     );
 }
 
-function SmallMetric({ label, value }: { label: string; value: string }) {
+function SmallMetric({ label, value, note }: { label: string; value: string; note?: string }) {
     return (
         <div className="rounded-lg bg-background p-3">
             <div className="text-[10px] uppercase tracking-wide text-slate-400">{label}</div>
             <div className="mt-1 truncate text-sm font-bold text-foreground">{value}</div>
+            {note && <div className="mt-1 text-[10px] text-slate-500">{note}</div>}
         </div>
     );
 }
