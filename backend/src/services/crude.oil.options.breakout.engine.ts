@@ -29,6 +29,7 @@ import {
     type CrudeOptionContract,
     type CrudeOptionType
 } from './crude.oil.options.strategy';
+import { getErrorMessage } from '../utils/error-message';
 
 type ExecutionMode = 'VIRTUAL' | 'LIVE';
 type DayStatus = 'WAITING_FOR_REFERENCE' | 'READY' | 'ENTERING' | 'ACTIVE' | 'EXITING' | 'DISABLED'
@@ -304,7 +305,7 @@ class CrudeOilOptionsBreakoutEngine {
             this.timer.unref();
             await this.tick();
         } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
+            const message = getErrorMessage(error);
             this.state.enabled = false;
             this.state.status = 'SETUP_REQUIRED';
             this.state.lastError = message;
@@ -461,7 +462,7 @@ class CrudeOilOptionsBreakoutEngine {
                     }
                     this.updateUnderlyingPrice(day, futurePrice, 'REST');
                 } catch (error) {
-                    this.state.lastError = error instanceof Error ? error.message : String(error);
+                    this.state.lastError = getErrorMessage(error);
                 }
                 try {
                     const optionQuote: any = await shoonya.getQuotes('MCX', day.activeTrade.optionContract.token);
@@ -471,7 +472,7 @@ class CrudeOilOptionsBreakoutEngine {
                     }
                     day.activeTrade.optionPrice = optionPrice;
                 } catch (error) {
-                    this.state.lastError = error instanceof Error ? error.message : String(error);
+                    this.state.lastError = getErrorMessage(error);
                 }
                 await this.processTrade(day, day.activeTrade);
                 return;
@@ -515,7 +516,7 @@ class CrudeOilOptionsBreakoutEngine {
             }
             this.updateUnderlyingPrice(day, price, 'REST');
         } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
+            const message = getErrorMessage(error);
             this.state.lastError = message;
             if (message !== this.lastErrorLogged) {
                 this.lastErrorLogged = message;
@@ -862,7 +863,7 @@ class CrudeOilOptionsBreakoutEngine {
                 && day.activeTrade?.tradeId === trade.tradeId
                 && trade.entryOrder.status === 'INTENT') {
                 trade.status = 'REJECTED';
-                trade.error = error instanceof Error ? error.message : String(error);
+                trade.error = getErrorMessage(error);
                 day.status = day.callTradeInitiated && day.putTradeInitiated ? 'COMPLETE' : 'READY';
                 day.activeTrade = null;
                 await this.persistDay(day.status);
@@ -1058,7 +1059,7 @@ class CrudeOilOptionsBreakoutEngine {
                 remarks: order.tag
             });
         } catch (error) {
-            this.state.lastError = `Order acknowledgement unknown for ${order.tag}; reconciliation is required before retry: ${error instanceof Error ? error.message : String(error)}`;
+            this.state.lastError = `Order acknowledgement unknown for ${order.tag}; reconciliation is required before retry: ${getErrorMessage(error)}`;
             await this.persistDay(trade.status);
             await this.log(trade.tradeId.slice(0, 10), 'error', this.state.lastError);
             return;
@@ -1379,7 +1380,7 @@ class CrudeOilOptionsBreakoutEngine {
     }
 
     private handleError(context: string, error: unknown): void {
-        const message = `${context}: ${error instanceof Error ? error.message : String(error)}`;
+        const message = `${context}: ${getErrorMessage(error)}`;
         this.state.lastError = message;
         console.error(`[Crude Options] ${message}`);
         void this.log(this.state.day?.tradeDate || null, 'error', message);

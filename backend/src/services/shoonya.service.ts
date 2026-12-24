@@ -1,5 +1,6 @@
 import { socketService } from './socket.service';
 import { getDirectionalLimitPrice } from './order.pricing';
+import { getErrorMessage } from '../utils/error-message';
 
 const Api = require('../lib/RestApi');
 import { db } from './supabase.service';
@@ -376,7 +377,9 @@ class ShoonyaService {
                         resolve(res.values || []); // Res stat might be ok but values empty
                     }
                 })
-                .catch(reject);
+                .catch((error: unknown) => {
+                    reject(error instanceof Error ? error : new Error(getErrorMessage(error)));
+                });
         });
     }
 
@@ -394,12 +397,12 @@ class ShoonyaService {
                         resolve(res);
                     } else {
                         console.error(`[GetQuotes] ERROR for token ${token}:`, res);
-                        reject(res);
+                        reject(new Error(getErrorMessage(res)));
                     }
                 })
                 .catch((err: any) => {
                     console.error(`[GetQuotes] EXCEPTION for token ${token}:`, err);
-                    reject(err);
+                    reject(err instanceof Error ? err : new Error(getErrorMessage(err)));
                 });
         });
     }
