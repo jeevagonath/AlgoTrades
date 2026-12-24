@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useState, useMemo, useRef } from 'react';
 import { calculateChargesForTrade, aggregateCharges } from '@/utils/chargesCalculator';
 import { Activity, ListOrdered, History, Bell, LogOut, TrendingUp, TrendingDown, Clock, Play, Pause, Octagon, Power, Search, Shield, Settings, Save, X, Menu, ChevronDown, BarChart3, CheckCircle2, Circle, RotateCcw, Code, Book, Droplet, Layers3 } from 'lucide-react';
 import { socketService, type SocketStatus } from '@/services/socket.service';
@@ -54,15 +54,27 @@ const formatHeaderPnl = (value: number): string => {
 };
 
 function HeaderPnlBadge({ label, value }: { label: string; value: number }) {
+    const previousValue = useRef(value);
+    const [flashClass, setFlashClass] = useState('');
     const colorClass = value > 0
         ? 'text-emerald-600 dark:text-emerald-400'
         : value < 0
             ? 'text-rose-600 dark:text-rose-400'
             : 'text-slate-500 dark:text-slate-400';
 
+    useEffect(() => {
+        const previous = previousValue.current;
+        previousValue.current = value;
+        if (formatHeaderPnl(previous) === formatHeaderPnl(value)) return;
+
+        setFlashClass(value > previous ? 'flash-positive' : 'flash-negative');
+        const timer = window.setTimeout(() => setFlashClass(''), 300);
+        return () => window.clearTimeout(timer);
+    }, [value]);
+
     return (
         <div
-            className="min-w-[120px] rounded-lg border border-border bg-background/70 px-2.5 py-1.5"
+            className={`min-w-[120px] rounded-lg border border-border bg-background/70 px-2.5 py-1.5 transition-colors ${flashClass}`}
             title={`${label} current gross P&L`}
             aria-label={`${label} current gross P&L ${formatHeaderPnl(value)}`}
         >
