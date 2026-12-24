@@ -31,7 +31,7 @@ const APITester = () => {
                 }
                 parsedRequest = parsedBody as Record<string, unknown>;
             } catch {
-                setError('Invalid JSON in request body');
+                setError('Invalid JSON in request body. Use double quotes around property names and string values.');
                 return;
             }
 

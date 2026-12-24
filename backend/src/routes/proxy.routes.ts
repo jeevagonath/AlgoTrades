@@ -61,7 +61,7 @@ export async function proxyRoutes(app: FastifyInstance) {
                 },
                 payload: {
                     jData: data,
-                    jKey: usertoken.substring(0, 20) + '...' // Partial token for security
+                    jKey: '[REDACTED; sent]'
                 }
             };
             console.log('[Proxy] Sending request to Shoonya:', JSON.stringify(requestLog, null, 2));
