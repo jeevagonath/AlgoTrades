@@ -1,6 +1,6 @@
 import { useEffect, useState, useMemo, useRef } from 'react';
 import { calculateChargesForTrade, aggregateCharges } from '@/utils/chargesCalculator';
-import { Activity, ListOrdered, History, Bell, LogOut, TrendingUp, TrendingDown, Clock, Play, Pause, Octagon, Power, Search, Shield, Settings, Save, X, Menu, ChevronDown, BarChart3, CheckCircle2, Circle, RotateCcw, Code, Book, Droplet, Layers3 } from 'lucide-react';
+import { Activity, ListOrdered, History, Bell, LogOut, TrendingUp, TrendingDown, Clock, Play, Pause, Octagon, Search, Shield, Settings, Save, X, Menu, ChevronDown, BarChart3, CheckCircle2, Circle, RotateCcw, Code, Book, Droplet, Layers3 } from 'lucide-react';
 import { socketService, type SocketStatus } from '@/services/socket.service';
 import { strategyApi, authApi, niftyWeeklyApi, crudeBreakoutApi } from '@/services/api.service';
 import { formatTradingViewSymbol, getNiftySpotChartUrl, openTradingViewChart } from '@/utils/tradingview';
@@ -13,6 +13,7 @@ import { OptionChain } from '@/components/OptionChain';
 import { IndicesWidget } from '@/components/IndicesWidget';
 import { NiftyWeeklyWorkspace } from '@/components/NiftyWeeklyWorkspace';
 import { CrudeBreakoutWorkspace } from '@/components/CrudeBreakoutWorkspace';
+import { CrudeOptionsBreakoutWorkspace } from '@/components/CrudeOptionsBreakoutWorkspace';
 import AllStrategiesPnl from '@/pages/AllStrategiesPnl';
 import { useTheme } from '@/hooks/useTheme';
 import { Sun, Moon } from 'lucide-react';
@@ -91,14 +92,15 @@ const parseExpiryDate = (dateStr: string) => {
     return new Date(2000 + parseInt(year), months[month.toUpperCase()], parseInt(day));
 };
 
-type Workspace = 'NIFTY' | 'NIFTY_FUTURES' | 'CRUDE_BREAKOUT';
+type Workspace = 'NIFTY' | 'NIFTY_FUTURES' | 'CRUDE_BREAKOUT' | 'CRUDE_OPTIONS';
 type WorkspacePreference = Workspace | 'CRUDE_AFTER_4PM';
 
 const WORKSPACE_PREFERENCE_KEY = 'algotrades.defaultWorkspace';
 
 function readWorkspacePreference(): WorkspacePreference {
     const saved = window.localStorage.getItem(WORKSPACE_PREFERENCE_KEY);
-    if (saved === 'NIFTY' || saved === 'NIFTY_FUTURES' || saved === 'CRUDE_BREAKOUT' || saved === 'CRUDE_AFTER_4PM') {
+    if (saved === 'NIFTY' || saved === 'NIFTY_FUTURES' || saved === 'CRUDE_BREAKOUT'
+        || saved === 'CRUDE_OPTIONS' || saved === 'CRUDE_AFTER_4PM') {
         return saved;
     }
     return 'NIFTY';
@@ -1082,9 +1084,9 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                 <button
                     type="button"
                     onClick={() => handleInstrumentChange('NIFTY')}
-                    aria-label="NIFTY workspace"
+                    aria-label="NIFTY Options workspace"
                     aria-current={selectedInstrument === 'NIFTY' ? 'page' : undefined}
-                    title="NIFTY"
+                    title="NIFTY Options"
                     className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${selectedInstrument === 'NIFTY'
                         ? 'bg-blue-600 text-white shadow-lg shadow-blue-900/20'
                         : 'text-slate-500 hover:bg-slate-100 hover:text-foreground dark:hover:bg-slate-800'
@@ -1108,15 +1110,28 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                 <button
                     type="button"
                     onClick={() => handleInstrumentChange('CRUDE_BREAKOUT')}
-                    aria-label="Crude workspace"
+                    aria-label="Crude Futures workspace"
                     aria-current={selectedInstrument === 'CRUDE_BREAKOUT' ? 'page' : undefined}
-                    title="Crude"
+                    title="Crude Futures"
                     className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${selectedInstrument === 'CRUDE_BREAKOUT'
                         ? 'bg-blue-600 text-white shadow-lg shadow-blue-900/20'
                         : 'text-slate-500 hover:bg-slate-100 hover:text-foreground dark:hover:bg-slate-800'
                         }`}
                 >
                     <Droplet className="h-5 w-5" />
+                </button>
+                <button
+                    type="button"
+                    onClick={() => handleInstrumentChange('CRUDE_OPTIONS')}
+                    aria-label="Crude Options workspace"
+                    aria-current={selectedInstrument === 'CRUDE_OPTIONS' ? 'page' : undefined}
+                    title="Crude Options"
+                    className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${selectedInstrument === 'CRUDE_OPTIONS'
+                        ? 'bg-blue-600 text-white shadow-lg shadow-blue-900/20'
+                        : 'text-slate-500 hover:bg-slate-100 hover:text-foreground dark:hover:bg-slate-800'
+                        }`}
+                >
+                    <Activity className="h-5 w-5" />
                 </button>
                 <button
                     type="button"
@@ -1185,7 +1200,7 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                     <div className="hidden 2xl:flex items-center gap-2" aria-label="Current strategy P&L">
                         <HeaderPnlBadge label="NIFTY Options" value={niftyOptionsCurrentPnl} />
                         <HeaderPnlBadge label="NIFTY Futures" value={niftyFuturesPnl} />
-                        <HeaderPnlBadge label="Crude" value={crudePnl} />
+                        <HeaderPnlBadge label="Crude Futures" value={crudePnl} />
                     </div>
                     <div className="flex items-center gap-1 sm:gap-2 xl:gap-6">
                         {selectedInstrument === 'NIFTY' && (
@@ -1332,14 +1347,14 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                 </div>
                 {showMobileNav && (
                     <div id="mobile-strategy-navigation" className="xl:hidden absolute left-3 right-3 top-full mt-2 rounded-xl border border-border bg-card p-2 shadow-xl">
-                        <div className="grid grid-cols-3 gap-2 lg:hidden">
+                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:hidden">
                             <button
                                 type="button"
                                 onClick={() => handleInstrumentChange('NIFTY')}
                                 aria-current={selectedInstrument === 'NIFTY' ? 'page' : undefined}
                                 className={`flex flex-col items-center gap-1 rounded-lg px-2 py-3 text-xs font-bold ${selectedInstrument === 'NIFTY' ? 'bg-blue-600 text-white' : 'bg-background text-slate-600 dark:text-slate-300'}`}
                             >
-                                <BarChart3 className="h-4 w-4" />NIFTY
+                                <BarChart3 className="h-4 w-4" />NIFTY Options
                             </button>
                             <button
                                 type="button"
@@ -1355,7 +1370,15 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                                 aria-current={selectedInstrument === 'CRUDE_BREAKOUT' ? 'page' : undefined}
                                 className={`flex flex-col items-center gap-1 rounded-lg px-2 py-3 text-xs font-bold ${selectedInstrument === 'CRUDE_BREAKOUT' ? 'bg-blue-600 text-white' : 'bg-background text-slate-600 dark:text-slate-300'}`}
                             >
-                                <Droplet className="h-4 w-4" />Crude
+                                <Droplet className="h-4 w-4" />Crude Futures
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => handleInstrumentChange('CRUDE_OPTIONS')}
+                                aria-current={selectedInstrument === 'CRUDE_OPTIONS' ? 'page' : undefined}
+                                className={`flex flex-col items-center gap-1 rounded-lg px-2 py-3 text-xs font-bold ${selectedInstrument === 'CRUDE_OPTIONS' ? 'bg-blue-600 text-white' : 'bg-background text-slate-600 dark:text-slate-300'}`}
+                            >
+                                <Activity className="h-4 w-4" />Crude Options
                             </button>
                         </div>
                         <div className="mt-2 grid grid-cols-2 gap-2 lg:hidden">
@@ -1634,7 +1657,8 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                             >
                                 <option value="NIFTY">NIFTY by default</option>
                                 <option value="NIFTY_FUTURES">NIFTY Futures by default</option>
-                                <option value="CRUDE_BREAKOUT">Crude by default</option>
+                                <option value="CRUDE_BREAKOUT">Crude Futures by default</option>
+                                <option value="CRUDE_OPTIONS">Crude Options by default</option>
                                 <option value="CRUDE_AFTER_4PM">Crude after 4 PM IST</option>
                             </select>
                         </label>
@@ -2266,8 +2290,10 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                     </div>
                 ) : selectedInstrument === 'NIFTY_FUTURES' ? (
                     <NiftyWeeklyWorkspace />
-                ) : (
+                ) : selectedInstrument === 'CRUDE_BREAKOUT' ? (
                     <CrudeBreakoutWorkspace />
+                ) : (
+                    <CrudeOptionsBreakoutWorkspace />
                 )}
             </main >
 

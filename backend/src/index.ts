@@ -11,9 +11,11 @@ import { analyticsRoutes } from './routes/analytics.routes';
 import { proxyRoutes } from './routes/proxy.routes';
 import { niftyWeeklyRoutes } from './routes/nifty-weekly.routes';
 import { crudeBreakoutRoutes } from './routes/crude-breakout.routes';
+import { crudeOptionsBreakoutRoutes } from './routes/crude-options-breakout.routes';
 import { strategyEngine } from './services/strategy.engine';
 import { niftyWeeklyEngine } from './services/nifty.weekly.engine';
 import { crudeOilBreakoutEngine } from './services/crude.oil.breakout.engine';
+import { crudeOilOptionsBreakoutEngine } from './services/crude.oil.options.breakout.engine';
 import { socketService } from './services/socket.service';
 import { shoonya } from './services/shoonya.service';
 import { setCachedPublicIp } from './lib/publicIp';
@@ -46,6 +48,7 @@ app.register(authRoutes, { prefix: '/api/auth' });
 app.register(strategyRoutes, { prefix: '/api/strategy' });
 app.register(niftyWeeklyRoutes, { prefix: '/api/nifty-weekly' });
 app.register(crudeBreakoutRoutes, { prefix: '/api/crude-breakout' });
+app.register(crudeOptionsBreakoutRoutes, { prefix: '/api/crude-options-breakout' });
 app.register(analyticsRoutes, { prefix: '/api/analytics' });
 app.register(proxyRoutes); // No prefix, already has /api/proxy in route
 
@@ -106,6 +109,9 @@ const start = async () => {
         console.log('[System] Resuming isolated Crude Oil breakout engine...');
         await crudeOilBreakoutEngine.resume();
         console.log('[System] Crude Oil breakout engine startup completed.');
+        console.log('[System] Resuming isolated Crude Oil options breakout engine...');
+        await crudeOilOptionsBreakoutEngine.resume();
+        console.log('[System] Crude Oil options breakout engine startup completed.');
 
     } catch (err) {
         console.error('[System] FATAL: Failed to start server:', err);

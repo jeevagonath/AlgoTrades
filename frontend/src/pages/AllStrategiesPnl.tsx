@@ -86,7 +86,9 @@ const formatMoney = (value: number, signed = true): string => {
 };
 
 const formatStrategy = (strategy: string | null | undefined): string => {
-    if (strategy === 'CRUDE_OIL_5PM_BREAKOUT') return 'Crude 5 PM Breakout';
+    if (strategy === 'NIFTY_OPTIONS') return 'NIFTY Options';
+    if (strategy === 'CRUDE_OIL_5PM_BREAKOUT') return 'Crude Futures';
+    if (strategy === 'CRUDE_OIL_OPTIONS_5PM_BREAKOUT') return 'Crude Options';
     return strategy || 'NIFTY Options';
 };
 
@@ -164,7 +166,7 @@ export default function AllStrategiesPnl() {
                     return {
                         id: `nifty-weekly-${trade.weeklyExpiry || index}`,
                         date: getTradeDate(trade.entryDate || trade.completedAt || trade.createdAt),
-                        strategy: 'NIFTY Weekly Futures + PE',
+                        strategy: 'NIFTY Futures',
                         mode: trade.mode === 'LIVE' ? 'Live' : 'Virtual',
                         status: trade.status || '—',
                         instrument: `Weekly expiry ${trade.weeklyExpiry || '—'}`,

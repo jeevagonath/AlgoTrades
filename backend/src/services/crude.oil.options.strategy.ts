@@ -1,0 +1,84 @@
+import { getContractExpiry, type CrudeContract, type CrudeInstrument } from './crude.oil.breakout.strategy';
+
+export type CrudeOptionType = 'CE' | 'PE';
+
+export interface CrudeOptionContract extends CrudeContract {
+    name?: string;
+    symname?: string;
+    optt?: string;
+    strprc?: string | number;
+}
+
+function optionType(contract: CrudeOptionContract): CrudeOptionType | null {
+    const type = String(contract.optt || '').toUpperCase();
+    if (type === 'CE' || type === 'C') return 'CE';
+    if (type === 'PE' || type === 'P') return 'PE';
+
+    const symbol = String(contract.tsym || '').toUpperCase().replace(/\s+/g, '');
+    if (/(?:C|CE)\d+(?:\.\d+)?$/.test(symbol) || /\d+(?:\.\d+)?CE$/.test(symbol)) return 'CE';
+    if (/(?:P|PE)\d+(?:\.\d+)?$/.test(symbol) || /\d+(?:\.\d+)?PE$/.test(symbol)) return 'PE';
+    return null;
+}
+
+export function selectCrudeOptionContract<T extends CrudeOptionContract>(
+    contracts: readonly T[],
+    instrument: CrudeInstrument,
+    futureExpiry: string,
+    tradeDate: string,
+    type: CrudeOptionType,
+    underlyingPrice: number
+): T {
+    if (!Number.isFinite(underlyingPrice) || underlyingPrice <= 0) {
+        throw new Error('A valid crude futures price is required to select the ATM option');
+    }
+
+    const futureMonth = futureExpiry.slice(0, 7);
+    const candidates = contracts
+        .filter(contract => {
+            const symbol = String(contract.tsym || '').toUpperCase().replace(/\s+/g, '');
+            const followingCharacter = symbol.slice(instrument.length, instrument.length + 1);
+            const exchange = String(contract.exch || 'MCX').toUpperCase();
+            const expiry = getContractExpiry(contract);
+            const strike = Number(contract.strprc);
+            return exchange === 'MCX'
+                && symbol.startsWith(instrument)
+                && !/^[A-Z]$/.test(followingCharacter)
+                && Boolean(contract.token)
+                && Boolean(expiry && expiry > tradeDate && expiry.slice(0, 7) === futureMonth)
+                && optionType(contract) === type
+                && Number.isFinite(strike)
+                && strike > 0;
+        })
+        .sort((left, right) => {
+            const leftExpiry = getContractExpiry(left) || '';
+            const rightExpiry = getContractExpiry(right) || '';
+            if (leftExpiry !== rightExpiry) return leftExpiry.localeCompare(rightExpiry);
+            const strikeDifference = Math.abs(Number(left.strprc) - underlyingPrice)
+                - Math.abs(Number(right.strprc) - underlyingPrice);
+            return strikeDifference || Number(left.strprc) - Number(right.strprc);
+        });
+
+    const selected = candidates[0];
+    if (!selected) {
+        throw new Error(`Shoonya returned no unexpired ${instrument} ${type} option for the active futures month ${futureMonth}`);
+    }
+    return selected;
+}
+
+export function getCrudeOptionExitReason(
+    direction: 'BUY' | 'SELL',
+    underlyingPrice: number,
+    stopLoss: number,
+    target: number
+): 'STOP_LOSS' | 'TARGET' | null {
+    if (![underlyingPrice, stopLoss, target].every(Number.isFinite)
+        || underlyingPrice <= 0 || stopLoss <= 0 || target <= 0) return null;
+    if (direction === 'BUY') {
+        if (underlyingPrice <= stopLoss) return 'STOP_LOSS';
+        if (underlyingPrice >= target) return 'TARGET';
+    } else {
+        if (underlyingPrice >= stopLoss) return 'STOP_LOSS';
+        if (underlyingPrice <= target) return 'TARGET';
+    }
+    return null;
+}

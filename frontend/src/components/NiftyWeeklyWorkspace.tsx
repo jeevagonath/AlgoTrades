@@ -393,7 +393,7 @@ export function NiftyWeeklyWorkspace() {
             <header className="flex flex-col gap-4 rounded-xl border border-border bg-card p-5 shadow-sm sm:flex-row sm:items-start sm:justify-between">
                 <div>
                     <h1 id="nifty-weekly-title" className="text-2xl font-black tracking-tight text-foreground">
-                        NIFTY Monthly Futures + Weekly PE
+                        NIFTY Futures
                     </h1>
                     <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
                         Dedicated engine and persistent portfolio, isolated from the existing NIFTY strategy.

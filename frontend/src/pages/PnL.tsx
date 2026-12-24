@@ -335,8 +335,12 @@ export default function PnL() {
                                             <td className="px-5 py-3">
                                                 <div className="font-semibold text-foreground">
                                                     {trade.strategy === 'CRUDE_OIL_5PM_BREAKOUT'
-                                                        ? 'Crude 5 PM breakout'
-                                                        : trade.strategy || 'Strategy trade'}
+                                                        ? 'Crude Futures'
+                                                        : trade.strategy === 'CRUDE_OIL_OPTIONS_5PM_BREAKOUT'
+                                                            ? 'Crude Options'
+                                                            : trade.strategy === 'NIFTY_OPTIONS'
+                                                                ? 'NIFTY Options'
+                                                                : trade.strategy || 'Strategy trade'}
                                                 </div>
                                                 <div className="text-slate-500">
                                                     {[trade.instrument, trade.symbol].filter(Boolean).join(' · ') || '—'}

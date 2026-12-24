@@ -384,10 +384,10 @@ export function CrudeBreakoutWorkspace() {
             <header className="flex flex-col gap-4 rounded-xl border border-border bg-card p-5 shadow-sm lg:flex-row lg:items-start lg:justify-between">
                 <div>
                     <h1 id="crude-breakout-title" className="text-2xl font-black tracking-tight text-foreground">
-                        CRUDE_OIL_5PM_BREAKOUT
+                        Crude Futures
                     </h1>
                     <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                        Independent MCX futures engine. Reference: 17:00–18:00 IST; one trade maximum per date.
+                        MCX 17:00–18:00 breakout engine. One BUY and one SELL trade may be taken per date.
                     </p>
                     <div className="mt-3 flex flex-wrap gap-2">
                         <span className={`rounded-lg px-3 py-1.5 text-xs font-black ${config.MODE === 'VIRTUAL'

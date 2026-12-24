@@ -220,4 +220,35 @@ export const crudeBreakoutApi = {
     }
 };
 
+export const crudeOptionsBreakoutApi = {
+    getState: async () => {
+        const response = await apiClient.get('/crude-options-breakout/state');
+        return response.data.data;
+    },
+    getLogs: async () => {
+        const response = await apiClient.get('/crude-options-breakout/logs');
+        return response.data.data;
+    },
+    getHistory: async () => {
+        const response = await apiClient.get('/crude-options-breakout/history');
+        return response.data.data;
+    },
+    updateConfig: async (config: object) => {
+        const response = await apiClient.put('/crude-options-breakout/config', config);
+        return response.data;
+    },
+    enable: async () => {
+        const response = await apiClient.post('/crude-options-breakout/enable');
+        return response.data;
+    },
+    disable: async () => {
+        const response = await apiClient.post('/crude-options-breakout/disable');
+        return response.data;
+    },
+    exit: async () => {
+        const response = await apiClient.post('/crude-options-breakout/exit');
+        return response.data;
+    }
+};
+
 export default apiClient;
