@@ -9,6 +9,36 @@ export interface CrudeOptionContract extends CrudeContract {
     strprc?: string | number;
 }
 
+export function selectCrudeOptionSeedContract<T extends CrudeOptionContract>(
+    contracts: readonly T[],
+    instrument: CrudeInstrument,
+    futureExpiry: string,
+    tradeDate: string,
+    type: CrudeOptionType
+): T {
+    const futureMonth = futureExpiry.slice(0, 7);
+    const selected = contracts.find(contract => {
+        const symbol = String(contract.tsym || '').toUpperCase().replace(/\s+/g, '');
+        const followingCharacter = symbol.slice(instrument.length, instrument.length + 1);
+        const symbolExpiry = new RegExp(
+            `^${instrument}(\\d{1,2}(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)(?:\\d{2}|\\d{4}))`
+        ).exec(symbol)?.[1];
+        const expiry = getContractExpiry(contract)
+            || (symbolExpiry ? getContractExpiry({ tsym: `${instrument}${symbolExpiry}` }) : null);
+        return String(contract.exch || 'MCX').toUpperCase() === 'MCX'
+            && symbol.startsWith(instrument)
+            && /^\d$/.test(followingCharacter)
+            && Boolean(contract.token)
+            && Boolean(expiry && expiry > tradeDate && expiry.slice(0, 7) === futureMonth)
+            && optionType(contract) === type;
+    });
+
+    if (!selected) {
+        throw new Error(`Shoonya returned no unexpired ${instrument} ${type} option for futures month ${futureMonth}`);
+    }
+    return selected;
+}
+
 function optionType(contract: CrudeOptionContract): CrudeOptionType | null {
     const type = String(contract.optt || '').toUpperCase();
     if (type === 'CE' || type === 'C') return 'CE';

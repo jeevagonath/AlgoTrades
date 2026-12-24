@@ -25,6 +25,7 @@ import {
 } from './crude.oil.breakout.strategy';
 import {
     getCrudeOptionExitReason,
+    selectCrudeOptionSeedContract,
     selectCrudeOptionContract,
     type CrudeOptionContract,
     type CrudeOptionType
@@ -732,11 +733,22 @@ class CrudeOilOptionsBreakoutEngine {
         let trade: CrudeOptionsTrade | null = null;
         try {
             const optionType: CrudeOptionType = direction === 'BUY' ? 'CE' : 'PE';
+            const optionSearchResults = await shoonya.searchScrip('MCX', this.state.config.INSTRUMENT);
+            const optionContracts = Array.isArray(optionSearchResults)
+                ? optionSearchResults as CrudeOptionContract[]
+                : [];
+            const seedContract = selectCrudeOptionSeedContract(
+                optionContracts,
+                this.state.config.INSTRUMENT,
+                day.futureContract.expiry,
+                day.tradeDate,
+                optionType
+            );
             const chainResults = await shoonya.getOptionChain(
                 'MCX',
-                day.futureContract.symbol,
+                String(seedContract.tsym),
                 Math.round(triggerPrice / 50) * 50,
-                30
+                10
             );
             const contracts = Array.isArray(chainResults) ? chainResults as CrudeOptionContract[] : [];
             if (contracts.length === 0) {

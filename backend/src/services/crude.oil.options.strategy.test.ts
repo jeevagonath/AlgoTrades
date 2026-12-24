@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
     getCrudeOptionExitReason,
     selectCrudeOptionContract,
+    selectCrudeOptionSeedContract,
     type CrudeOptionContract
 } from './crude.oil.options.strategy';
 
@@ -27,6 +28,25 @@ test('selects the requested option type', () => {
 test('supports CRUDEOILM independently from the CRUDEOIL root', () => {
     const selected = selectCrudeOptionContract(contracts, 'CRUDEOILM', '2026-12-29', '2026-12-24', 'CE', 6090);
     assert.equal(selected.token, 'mini');
+});
+
+test('selects the first seed option matching the future month, root and option type', () => {
+    const searchResults: CrudeOptionContract[] = [
+        { exch: 'MCX', token: 'future', tsym: 'CRUDEOIL19JAN27', optt: 'XX' },
+        { exch: 'MCX', token: 'mini-pe', tsym: 'CRUDEOILM15JAN27P3250', optt: 'PE', exd: '15-JAN-2027' },
+        { exch: 'MCX', token: 'jan-ce', tsym: 'CRUDEOIL15JAN27C3250', optt: 'CE', exd: '15-JAN-2027' },
+        { exch: 'MCX', token: 'jan-pe', tsym: 'CRUDEOIL15JAN27P3250', optt: 'PE', exd: '15-JAN-2027' },
+        { exch: 'MCX', token: 'feb-pe', tsym: 'CRUDEOIL19FEB27P3250', optt: 'PE', exd: '19-FEB-2027' }
+    ];
+
+    const selected = selectCrudeOptionSeedContract(
+        searchResults,
+        'CRUDEOIL',
+        '2027-01-19',
+        '2026-12-24',
+        'PE'
+    );
+    assert.equal(selected.token, 'jan-pe');
 });
 
 test('uses the requested futures symbol to identify chain contracts without expiry metadata', () => {
