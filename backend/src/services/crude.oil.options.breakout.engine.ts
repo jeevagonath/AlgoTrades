@@ -9,6 +9,7 @@ import {
     calculateCrudeLevels,
     calculateCrudeTrailingLevels,
     calculateReferenceCandle,
+    calculateReferencePreview,
     getCompletedCrudeFiveMinuteCandles,
     getContractExpiry,
     getIstDateKey,
@@ -121,6 +122,7 @@ interface CrudeOptionsDay {
     instrument: CrudeInstrument;
     futureContract: FutureLeg | null;
     reference: { high: number; low: number; range: number } | null;
+    referencePreview: { high: number; low: number; range: number; updatedAt: string } | null;
     currentPrice: number;
     previousPrice: number | null;
     lastPriceAt: string;
@@ -213,6 +215,7 @@ function createEmptyDay(tradeDate: string, instrument: CrudeInstrument): CrudeOp
         instrument,
         futureContract: null,
         reference: null,
+        referencePreview: null,
         currentPrice: 0,
         previousPrice: null,
         lastPriceAt: '',
@@ -239,6 +242,7 @@ function restoreDay(
         putTradeInitiated,
         futureContract: data.futureContract || null,
         reference: data.reference || null,
+        referencePreview: data.referencePreview || null,
         previousPrice: Number.isFinite(data.previousPrice) ? data.previousPrice : null,
         activeTrade: data.activeTrade || null,
         trades: Array.isArray(data.trades) ? data.trades : []
@@ -264,6 +268,7 @@ class CrudeOilOptionsBreakoutEngine {
     private lastTrailingRefreshAt = 0;
     private lastContractAttemptAt = 0;
     private lastReferenceAttemptAt = 0;
+    private lastReferencePreviewAt = 0;
     private lastErrorLogged = '';
     private readonly processingTrades = new Set<string>();
 
@@ -469,6 +474,12 @@ class CrudeOilOptionsBreakoutEngine {
                 await this.processTrade(day, day.activeTrade);
                 return;
             }
+            if (!day.reference && nowMinutes >= 17 * 60 && nowMinutes < 18 * 60) {
+                day.breakoutStatus = 'Building 17:00–18:00 IST reference; market price feed active';
+                await this.refreshReferencePreview(day);
+            } else if (!day.reference && nowMinutes >= 18 * 60 && nowMinutes < 18 * 60 + 1) {
+                day.breakoutStatus = 'Confirming the completed 17:00–18:00 IST candle';
+            }
             if (!day.reference && nowMinutes >= 18 * 60 + 1
                 && Date.now() - this.lastReferenceAttemptAt >= REFERENCE_RETRY_INTERVAL_MS) {
                 this.lastReferenceAttemptAt = Date.now();
@@ -590,21 +601,69 @@ class CrudeOilOptionsBreakoutEngine {
 
     private async prepareReference(day: CrudeOptionsDay): Promise<void> {
         if (!day.futureContract) return;
+        const start = timeToEpochSeconds(day.tradeDate, '17:00');
+        const end = timeToEpochSeconds(day.tradeDate, '18:00');
         const candles = await shoonya.getTimePriceSeries(
             'MCX',
             day.futureContract.token,
-            timeToEpochSeconds(day.tradeDate, '17:00'),
-            timeToEpochSeconds(day.tradeDate, '18:00'),
+            start,
+            end,
             '60'
         ) as CrudeCandle[];
-        day.reference = calculateReferenceCandle(candles, day.tradeDate);
+        let reference: { high: number; low: number; range: number };
+        try {
+            reference = calculateReferenceCandle(candles, day.tradeDate);
+        } catch (error) {
+            if (!(error instanceof Error) || !error.message.includes('reference candle is unavailable')) {
+                throw error;
+            }
+            const minuteCandles = await shoonya.getTimePriceSeries(
+                'MCX',
+                day.futureContract.token,
+                start,
+                String(Math.floor(Date.now() / 1000)),
+                '1'
+            ) as CrudeCandle[];
+            const preview = calculateReferencePreview(minuteCandles, day.tradeDate);
+            if (!preview || preview.range <= 0) throw error;
+            reference = preview;
+        }
+        if (this.state.lastError === `Confirmed 17:00–18:00 IST reference candle is unavailable for ${day.tradeDate}`) {
+            this.state.lastError = null;
+        }
+        day.reference = reference;
+        day.referencePreview = null;
         day.status = 'READY';
         day.breakoutStatus = 'Monitoring crude futures for a high/low breakout';
         this.state.status = day.status;
         await this.persistDay(day.status);
         await this.log(day.tradeDate,
             'info',
-            `Underlying reference set from ${day.futureContract.symbol}: high ${day.reference.high}, low ${day.reference.low}, range ${day.reference.range}`);
+            `Underlying reference set from ${day.futureContract.symbol}: high ${reference.high}, low ${reference.low}, range ${reference.range}`);
+    }
+
+    private async refreshReferencePreview(day: CrudeOptionsDay): Promise<void> {
+        if (!day.futureContract || Date.now() - this.lastReferencePreviewAt < 30_000) return;
+        this.lastReferencePreviewAt = Date.now();
+        const candles = await shoonya.getTimePriceSeries(
+            'MCX',
+            day.futureContract.token,
+            timeToEpochSeconds(day.tradeDate, '17:00'),
+            String(Math.floor(Date.now() / 1000)),
+            '1'
+        ) as CrudeCandle[];
+        const preview = calculateReferencePreview(candles, day.tradeDate);
+        if (!preview) return;
+
+        const current = day.referencePreview;
+        const high = Math.max(preview.high, current?.high || 0);
+        const low = current ? Math.min(preview.low, current.low) : preview.low;
+        day.referencePreview = {
+            high,
+            low,
+            range: high - low,
+            updatedAt: new Date().toISOString()
+        };
     }
 
     private updateUnderlyingPrice(day: CrudeOptionsDay, price: number, source: 'REST' | 'WEBSOCKET'): void {

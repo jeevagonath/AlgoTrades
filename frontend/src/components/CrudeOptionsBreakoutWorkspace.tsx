@@ -59,6 +59,7 @@ interface CrudeOptionsDay {
     instrument: CrudeInstrument;
     futureContract: { symbol: string; expiry: string } | null;
     reference: { high: number; low: number; range: number } | null;
+    referencePreview: { high: number; low: number; range: number; updatedAt: string } | null;
     currentPrice: number;
     lastPriceAt: string;
     activeTrade: CrudeOptionsTrade | null;
@@ -154,6 +155,7 @@ export function CrudeOptionsBreakoutWorkspace() {
     const configDirty = useRef(false);
     const day = engine?.day || null;
     const trade = day?.activeTrade || null;
+    const displayedReference = day?.reference || day?.referencePreview || null;
     const configLocked = Boolean(day?.reference || trade);
 
     const refresh = useCallback(async () => {
@@ -330,13 +332,16 @@ export function CrudeOptionsBreakoutWorkspace() {
                 </div>
             )}
 
-            <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-6">
+            <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-7">
                 <Metric label="Monitoring" value={loading ? 'Loading…' : day?.breakoutStatus || 'Waiting for reference'} />
                 <Metric label="Underlying future" value={day?.futureContract?.symbol || `${config.INSTRUMENT} · resolving current month`} />
                 <Metric label="Underlying LTP" value={day?.currentPrice ? formatMoney(day.currentPrice) : '—'} />
-                <Metric label="Reference high / low" value={day?.reference
-                    ? `${formatMoney(day.reference.high)} / ${formatMoney(day.reference.low)}`
+                <Metric label={`Reference high / low${day?.referencePreview && !day.reference ? ' · forming' : ''}`} value={displayedReference
+                    ? `${formatMoney(displayedReference.high)} / ${formatMoney(displayedReference.low)}`
                     : 'Pending 17:00–18:00 candle'} />
+                <Metric label={`Reference range${day?.referencePreview && !day.reference ? ' · forming' : ''}`} value={displayedReference
+                    ? `${formatMoney(displayedReference.range)} points`
+                    : '—'} />
                 <Metric label="Portfolio P&L" value={formatMoney(pnl)} tone={pnlTone} />
                 <Metric label="Active option" value={trade
                     ? `${trade.optionContract.symbol} · ${trade.openQuantity} open`
