@@ -2,7 +2,7 @@ import { useEffect, useState, useMemo, useRef } from 'react';
 import { calculateChargesForTrade, aggregateCharges } from '@/utils/chargesCalculator';
 import { Activity, ListOrdered, History, Bell, LogOut, TrendingUp, TrendingDown, Clock, Play, Pause, Octagon, Search, Shield, Settings, Save, X, Menu, ChevronDown, BarChart3, CheckCircle2, Circle, RotateCcw, Code, Book, Droplet, Layers3 } from 'lucide-react';
 import { socketService, type SocketStatus } from '@/services/socket.service';
-import { strategyApi, authApi, niftyWeeklyApi, crudeBreakoutApi } from '@/services/api.service';
+import { strategyApi, authApi, niftyWeeklyApi, crudeBreakoutApi, crudeOptionsBreakoutApi } from '@/services/api.service';
 import { formatTradingViewSymbol, getNiftySpotChartUrl, openTradingViewChart } from '@/utils/tradingview';
 import { formatOptionSymbol } from '@/utils/formatters';
 import { useAnimatedValue, useFlashOnChange } from '@/hooks/useAnimations';
@@ -52,6 +52,30 @@ const formatHeaderPnl = (value: number): string => {
         maximumFractionDigits: 2
     });
     return `${value < 0 ? '-' : '+'}₹${amount}`;
+};
+
+interface CrudeOptionsPnlTrade {
+    realizedPnl?: unknown;
+    unrealizedPnl?: unknown;
+}
+
+interface CrudeOptionsPnlState {
+    day?: {
+        trades?: CrudeOptionsPnlTrade[];
+        activeTrade?: CrudeOptionsPnlTrade | null;
+    } | null;
+}
+
+const getCrudeOptionsCurrentPnl = (data: CrudeOptionsPnlState | null | undefined): number => {
+    const day = data?.day;
+    if (!day) return 0;
+    if (Array.isArray(day.trades) && day.trades.length > 0) {
+        return day.trades.reduce((total, trade) =>
+            total + toPnlNumber(trade.realizedPnl) + toPnlNumber(trade.unrealizedPnl), 0);
+    }
+    return day.activeTrade
+        ? toPnlNumber(day.activeTrade.realizedPnl) + toPnlNumber(day.activeTrade.unrealizedPnl)
+        : 0;
 };
 
 function HeaderPnlBadge({ label, value }: { label: string; value: number }) {
@@ -424,6 +448,7 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
     const [pnl, setPnl] = useState(0);
     const [niftyFuturesPnl, setNiftyFuturesPnl] = useState(0);
     const [crudePnl, setCrudePnl] = useState(0);
+    const [crudeOptionsPnl, setCrudeOptionsPnl] = useState(0);
 
     useEffect(() => {
         const formattedPnl = Math.abs(pnl).toLocaleString('en-IN', {
@@ -762,10 +787,16 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
             receivedCrudeUpdate = true;
             setCrudePnl(toPnlNumber(data?.day?.realizedPnl) + toPnlNumber(data?.day?.unrealizedPnl));
         };
+        let receivedCrudeOptionsUpdate = false;
+        const handleCrudeOptionsState = (data: CrudeOptionsPnlState) => {
+            receivedCrudeOptionsUpdate = true;
+            setCrudeOptionsPnl(getCrudeOptionsCurrentPnl(data));
+        };
 
         socketService.on('nifty_weekly_state', handleNiftyWeeklyState);
         socketService.on('nifty_weekly_price', handleNiftyWeeklyPrice);
         socketService.on('crude_breakout_state', handleCrudeState);
+        socketService.on('crude_options_breakout_state', handleCrudeOptionsState);
 
         niftyWeeklyApi.getState()
             .then((data: any) => {
@@ -777,6 +808,11 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                 if (!receivedCrudeUpdate) handleCrudeState(data);
             })
             .catch(error => console.error('Failed to fetch Crude P&L state:', error));
+        crudeOptionsBreakoutApi.getState()
+            .then((data: CrudeOptionsPnlState) => {
+                if (!receivedCrudeOptionsUpdate) handleCrudeOptionsState(data);
+            })
+            .catch(error => console.error('Failed to fetch Crude Options P&L state:', error));
 
         socketService.on('price_update', (data: any) => {
             // Check for NIFTY update - Handled in IndicesWidget now
@@ -848,6 +884,7 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
             socketService.off('nifty_weekly_state', handleNiftyWeeklyState);
             socketService.off('nifty_weekly_price', handleNiftyWeeklyPrice);
             socketService.off('crude_breakout_state', handleCrudeState);
+            socketService.off('crude_options_breakout_state', handleCrudeOptionsState);
             // Cleanup socket listeners if needed
             socketService.off('system_log');
             socketService.off('strategy_state');
@@ -1201,6 +1238,7 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                         <HeaderPnlBadge label="NIFTY Options" value={niftyOptionsCurrentPnl} />
                         <HeaderPnlBadge label="NIFTY Futures" value={niftyFuturesPnl} />
                         <HeaderPnlBadge label="Crude Futures" value={crudePnl} />
+                        <HeaderPnlBadge label="Crude Options" value={crudeOptionsPnl} />
                     </div>
                     <div className="flex items-center gap-1 sm:gap-2 xl:gap-6">
                         {selectedInstrument === 'NIFTY' && (
