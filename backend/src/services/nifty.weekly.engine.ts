@@ -10,6 +10,7 @@ import {
     isWithinNiftyEntryWindow,
     orderNiftyEntryLegs,
     parseNseDate,
+    selectCurrentWeeklyExpiry,
     selectMonthlyFuture,
     selectNearestStrike,
     toDateKey,
@@ -212,6 +213,8 @@ class NiftyWeeklyEngine {
                     mode: activeRun.mode || 'LIVE',
                     weeklyExpiry: activeRow.weekly_expiry
                 };
+                this.state.nextWeeklyExpiry = activeRow.weekly_expiry;
+                this.state.entryDate = activeRun.entryDate || null;
                 this.state.status = activeRow.status;
             } else {
                 this.state.status = this.state.enabled ? 'ARMED' : 'DISABLED';
@@ -561,19 +564,15 @@ class NiftyWeeklyEngine {
     }
 
     private async getSchedule(): Promise<{ expiry: string; expiryDate: string; entryDate: string }> {
-        const expiries = (await nseService.getLiveExpiries('NIFTY'))
-            .map(value => value.trim().toUpperCase())
-            .filter(Boolean)
-            .sort((a, b) => parseNseDate(a).getTime() - parseNseDate(b).getTime());
-        if (expiries.length === 0) throw new Error('NSE returned no NIFTY weekly expiries; live trading is blocked');
-
         const today = istDateKey(new Date());
         const nowMinutes = istMinutes(new Date());
-        const expiry = expiries.find(value => {
-            const date = toDateKey(parseNseDate(value));
-            return date > today || (date === today && nowMinutes < 15 * 60);
-        });
-        if (!expiry) throw new Error('NSE returned no unexpired NIFTY weekly expiry');
+        const expiries = await db.getManualExpiries();
+        const expiry = selectCurrentWeeklyExpiry(expiries, today, nowMinutes);
+        if (!expiry) {
+            this.state.nextWeeklyExpiry = null;
+            throw new Error('Database has no unexpired NIFTY weekly expiry in manual_expiry_settings');
+        }
+        this.state.nextWeeklyExpiry = expiry;
 
         const expiryDate = toDateKey(parseNseDate(expiry));
         const year = parseNseDate(expiry).getUTCFullYear();

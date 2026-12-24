@@ -36,6 +36,21 @@ export function toDateKey(date: Date): string {
     return date.toISOString().slice(0, 10);
 }
 
+export function selectCurrentWeeklyExpiry(
+    expiries: readonly string[],
+    today: string,
+    nowMinutes: number
+): string | null {
+    return expiries
+        .map(value => value.trim().toUpperCase())
+        .filter(Boolean)
+        .sort((a, b) => parseNseDate(a).getTime() - parseNseDate(b).getTime())
+        .find(expiry => {
+            const expiryDate = toDateKey(parseNseDate(expiry));
+            return expiryDate > today || (expiryDate === today && nowMinutes < 15 * 60);
+        }) || null;
+}
+
 export function isWithinNiftyEntryWindow(nowMinutes: number): boolean {
     const windowStart = 9 * 60 + 25;
     const windowEnd = 9 * 60 + 30;

@@ -465,7 +465,10 @@ export function NiftyWeeklyWorkspace() {
 
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
                 <MetricCard label="Engine" value={loading ? 'Loading…' : engine?.status || 'Unavailable'} />
-                <MetricCard label="Next weekly expiry" value={engine?.nextWeeklyExpiry || 'Waiting for NSE calendar'} />
+                <MetricCard
+                    label={activeRun ? 'Active weekly expiry' : 'Next weekly expiry'}
+                    value={activeRun?.weeklyExpiry || engine?.nextWeeklyExpiry || 'Waiting for expiry dates'}
+                />
                 <MetricCard label="Calculated entry date" value={engine?.entryDate || '—'} />
                 <MetricCard
                     label="Portfolio net P&L (gross)"

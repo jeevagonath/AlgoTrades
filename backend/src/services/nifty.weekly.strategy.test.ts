@@ -6,6 +6,7 @@ import {
     isWithinNiftyEntryWindow,
     orderNiftyEntryLegs,
     parseNseDate,
+    selectCurrentWeeklyExpiry,
     selectMonthlyFuture,
     selectNearestStrike,
     updateNiftyExitConfirmation
@@ -22,6 +23,19 @@ test('skips NSE holidays as well as weekends when calculating entry day', () => 
 test('parses two and four digit years as UTC exchange dates', () => {
     assert.equal(parseNseDate('13-JAN-26').toISOString(), '2026-01-13T00:00:00.000Z');
     assert.equal(parseNseDate('13-JAN-2026').toISOString(), '2026-01-13T00:00:00.000Z');
+});
+
+test('selects the nearest unexpired weekly expiry from the configured database dates', () => {
+    assert.equal(
+        selectCurrentWeeklyExpiry(['05-JAN-2027', '29-DEC-2026', '22-DEC-2026'], '2026-12-24', 14 * 60),
+        '29-DEC-2026'
+    );
+});
+
+test('uses today expiry only before the configured expiry-day cutoff', () => {
+    const expiries = ['29-DEC-2026', '05-JAN-2027'];
+    assert.equal(selectCurrentWeeklyExpiry(expiries, '2026-12-29', 14 * 60 + 59), '29-DEC-2026');
+    assert.equal(selectCurrentWeeklyExpiry(expiries, '2026-12-29', 15 * 60), '05-JAN-2027');
 });
 
 test('selects the nearest available PE strike from the exchange chain', () => {
