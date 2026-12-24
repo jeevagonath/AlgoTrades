@@ -169,6 +169,8 @@ export function NiftyWeeklyWorkspace() {
     const [showAnalytics, setShowAnalytics] = useState(false);
     const [loadingAnalytics, setLoadingAnalytics] = useState(false);
     const [error, setError] = useState('');
+    const [marginLoading, setMarginLoading] = useState(false);
+    const [marginError, setMarginError] = useState('');
     const activeRun = engine?.activeRun || null;
     const activeMode = engine?.activeRun?.mode || engine?.config.MODE || 'VIRTUAL';
 
@@ -190,8 +192,25 @@ export function NiftyWeeklyWorkspace() {
         }
     }, []);
 
+    const refreshMargin = useCallback(async () => {
+        setMarginLoading(true);
+        try {
+            const state = await niftyWeeklyApi.refreshMargin();
+            setEngine(state);
+            setConfig(state.config);
+            setMarginError('');
+        } catch (requestError) {
+            const message = axios.isAxiosError(requestError)
+                ? requestError.response?.data?.message || requestError.message
+                : requestError instanceof Error ? requestError.message : String(requestError);
+            setMarginError(message);
+        } finally {
+            setMarginLoading(false);
+        }
+    }, []);
+
     useEffect(() => {
-        void refresh();
+        void refresh().then(() => refreshMargin());
         const timer = window.setInterval(() => { void refresh(); }, 15000);
         const handleState = (state: EngineState) => {
             setEngine(state);
@@ -229,7 +248,7 @@ export function NiftyWeeklyWorkspace() {
             socketService.off('nifty_weekly_price', handlePrice);
             socketService.off('nifty_weekly_log', handleLog);
         };
-    }, [refresh]);
+    }, [refresh, refreshMargin]);
 
     const setNumeric = (key: keyof NiftyWeeklyConfig, value: string) => {
         setConfig(current => ({ ...current, [key]: Number(value) }));
@@ -623,10 +642,11 @@ export function NiftyWeeklyWorkspace() {
                     </div>
                     {engine && (
                         <div className="mt-4 grid grid-cols-2 gap-3">
-                        <SmallMetric label="Available margin" value={formatMoney(engine.availableMargin)} />
-                        <SmallMetric label="Required margin" value={formatMoney(engine.requiredMargin)} />
+                        <SmallMetric label="Available margin" value={marginLoading ? 'Refreshing…' : marginError ? 'Unavailable' : formatMoney(engine.availableMargin)} />
+                        <SmallMetric label="Required margin" value={marginLoading ? 'Refreshing…' : marginError ? 'Unavailable' : formatMoney(engine.requiredMargin)} />
                         </div>
                     )}
+                    {marginError && <p className="mt-2 text-xs font-medium text-amber-600">{marginError}</p>}
                 </div>
             </div>
             {showAnalytics && (

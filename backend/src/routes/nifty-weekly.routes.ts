@@ -7,6 +7,15 @@ export async function niftyWeeklyRoutes(app: FastifyInstance) {
         data: niftyWeeklyEngine.getState()
     }));
 
+    app.post('/margin/refresh', async (_request, reply) => {
+        try {
+            return { status: 'success', data: await niftyWeeklyEngine.refreshMargin() };
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            return reply.code(400).send({ status: 'error', message });
+        }
+    });
+
     app.get('/logs', async () => ({
         status: 'success',
         data: await niftyWeeklyEngine.getLogs()

@@ -240,6 +240,20 @@ class NiftyWeeklyEngine {
         return JSON.parse(JSON.stringify(this.state)) as EngineState;
     }
 
+    async refreshMargin(): Promise<EngineState> {
+        if (!shoonya.isLoggedIn()) {
+            throw new Error('Shoonya is not connected; NIFTY Futures margin could not be refreshed');
+        }
+
+        const positions = this.state.activeRun?.positions
+            || (await this.selectInstruments((await this.getSchedule()).expiry)).positions;
+        const { required, available } = await this.getMarginValues(positions);
+        this.state.requiredMargin = required;
+        this.state.availableMargin = available;
+        this.emitState();
+        return this.getState();
+    }
+
     async getLogs() {
         return db.getNiftyWeeklyLogs();
     }
@@ -807,38 +821,8 @@ class NiftyWeeklyEngine {
     private async checkAvailableMargin(positions: NiftyLeg[]): Promise<void> {
         this.state.requiredMargin = 0;
         this.state.availableMargin = 0;
-        const orders = positions.map(position => ({
-            exch: 'NFO',
-            tsym: position.symbol,
-            qty: String(position.requestedQuantity),
-            prc: position.ltp.toFixed(2),
-            prd: 'M',
-            trantype: 'B',
-            prctyp: 'LMT'
-        }));
         try {
-            const [marginResponse, limitsResponse]: any[] = await Promise.all([
-                shoonya.getBasketMargin({ ...orders[0], basketlists: orders.slice(1) }),
-                shoonya.getLimits()
-            ]);
-            if (marginResponse?.stat !== 'Ok' || limitsResponse?.stat !== 'Ok') {
-                if (this.state.config.MODE === 'VIRTUAL') {
-                    await this.log(null, 'warning', 'Virtual margin check failed; paper entry will continue without blocking');
-                    return;
-                }
-                throw new Error(`Margin validation failed: ${marginResponse?.emsg || limitsResponse?.emsg || 'broker did not confirm available margin'}`);
-            }
-            const required = Number(marginResponse.basket_margin || marginResponse.margin_used);
-            const available = Number(limitsResponse.cash || 0)
-                + Number(limitsResponse.payin || 0)
-                + Number(limitsResponse.collateral || limitsResponse.collat || 0);
-            if (!Number.isFinite(required) || required <= 0 || !Number.isFinite(available)) {
-                if (this.state.config.MODE === 'VIRTUAL') {
-                    await this.log(null, 'warning', 'Broker returned incomplete margin values; virtual entry will continue');
-                    return;
-                }
-                throw new Error('Broker returned invalid margin values; no entry orders were sent');
-            }
+            const { required, available } = await this.getMarginValues(positions);
             this.state.requiredMargin = required;
             this.state.availableMargin = available;
             await this.log(null, 'info', `Margin: required ₹${required.toFixed(2)} | available ₹${available.toFixed(2)} (${this.state.config.MODE})`);
@@ -855,6 +839,36 @@ class NiftyWeeklyEngine {
             }
             throw error;
         }
+    }
+
+    private async getMarginValues(positions: NiftyLeg[]): Promise<{ required: number; available: number }> {
+        if (positions.length === 0) throw new Error('No NIFTY Futures positions are available for margin calculation');
+
+        const orders = positions.map(position => ({
+            exch: 'NFO',
+            tsym: position.symbol,
+            qty: String(position.requestedQuantity),
+            prc: position.ltp.toFixed(2),
+            prd: 'M',
+            trantype: 'B',
+            prctyp: 'LMT'
+        }));
+        const [marginResponse, limitsResponse]: any[] = await Promise.all([
+            shoonya.getBasketMargin({ ...orders[0], basketlists: orders.slice(1) }),
+            shoonya.getLimits()
+        ]);
+        if (marginResponse?.stat !== 'Ok' || limitsResponse?.stat !== 'Ok') {
+            throw new Error(`Margin validation failed: ${marginResponse?.emsg || limitsResponse?.emsg || 'broker did not confirm available margin'}`);
+        }
+
+        const required = Number(marginResponse.basket_margin || marginResponse.margin_used);
+        const available = Number(limitsResponse.cash || 0)
+            + Number(limitsResponse.payin || 0)
+            + Number(limitsResponse.collateral || limitsResponse.collat || 0);
+        if (!Number.isFinite(required) || required <= 0 || !Number.isFinite(available)) {
+            throw new Error('Broker returned invalid margin values');
+        }
+        return { required, available };
     }
 
     private async processEntry(run: NiftyRun): Promise<void> {

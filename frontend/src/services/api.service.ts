@@ -143,6 +143,10 @@ export const niftyWeeklyApi = {
         const response = await apiClient.get('/nifty-weekly/state');
         return response.data.data;
     },
+    refreshMargin: async () => {
+        const response = await apiClient.post('/nifty-weekly/margin/refresh');
+        return response.data.data;
+    },
     getLogs: async () => {
         const response = await apiClient.get('/nifty-weekly/logs');
         return response.data.data;
