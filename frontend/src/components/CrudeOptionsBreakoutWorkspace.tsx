@@ -432,7 +432,7 @@ export function CrudeOptionsBreakoutWorkspace() {
                         <ConfigInput label="Session close (IST)" type="time" value={config.SESSION_CLOSE_TIME} onChange={value => setTime('SESSION_CLOSE_TIME', value)} disabled={configLocked} />
                         <ConfigInput label="Intraday square-off (IST)" type="time" value={config.SQUARE_OFF_TIME} onChange={value => setTime('SQUARE_OFF_TIME', value)} disabled={configLocked} />
                         <div className="sm:col-span-2 rounded-lg border border-border bg-background p-3 text-xs leading-5 text-slate-500">
-                            Reference: 17:00–18:00 IST. High break buys the active-month ATM CE; low break buys the active-month ATM PE. One of each direction is allowed per MCX day, after the previous trade closes.                             All triggers use the underlying future. Virtual mode uses +1R breakeven and 2× ATR trailing; live mode uses +1R breakeven, matching Crude Futures.
+                            Reference: 17:00–18:00 IST. Underlying price at reference high +1 buys the active-month ATM CE; price at reference low -1 buys the active-month ATM PE. Strike selection uses the underlying breakout price. One of each direction is allowed per MCX day, after the previous trade closes. Virtual mode uses +1R breakeven and 2× ATR trailing; live mode uses +1R breakeven, matching Crude Futures.
                         </div>
                         <label className="space-y-1 text-xs font-semibold text-slate-600 dark:text-slate-300 sm:col-span-2">
                             MCX session overrides (JSON)

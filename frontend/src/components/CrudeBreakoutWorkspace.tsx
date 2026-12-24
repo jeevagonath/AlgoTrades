@@ -387,7 +387,7 @@ export function CrudeBreakoutWorkspace() {
                         Crude Futures
                     </h1>
                     <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                        MCX 17:00–18:00 breakout engine. One BUY and one SELL trade may be taken per date.
+                        MCX 17:00–18:00 breakout engine. Buy above high +1 or sell below low -1; one trade per direction each date.
                     </p>
                     <div className="mt-3 flex flex-wrap gap-2">
                         <span className={`rounded-lg px-3 py-1.5 text-xs font-black ${config.MODE === 'VIRTUAL'
@@ -684,7 +684,7 @@ export function CrudeBreakoutWorkspace() {
                         <ConfigInput label="Session close (IST)" type="time" value={config.SESSION_CLOSE_TIME} onChange={value => setText('SESSION_CLOSE_TIME', value)} disabled={configLocked} />
                         <ConfigInput label="Intraday square-off (IST)" type="time" value={config.SQUARE_OFF_TIME} onChange={value => setText('SQUARE_OFF_TIME', value)} disabled={configLocked} />
                         <div className="col-span-2 rounded-lg border border-border bg-background p-3 text-xs text-slate-500">
-                            Reference candle is fixed at 17:00–18:00 IST. One BUY and one SELL breakout are allowed per day, only after the open trade closes. Default MCX hours and square-off are 09:15–23:30 IST.
+                            Reference candle is fixed at 17:00–18:00 IST. Buy triggers at reference high +1; sell triggers at reference low -1. One BUY and one SELL are allowed per day, only after the open trade closes. Default MCX hours and square-off are 09:15–23:30 IST.
                         </div>
                         <label className="col-span-2 space-y-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
                             Per-date MCX session overrides (JSON)

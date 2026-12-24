@@ -57,6 +57,21 @@ test('detects genuine crossings and ignores a price already beyond a breakout le
     assert.equal(getBreakoutDirection(7201, 7202, 7200, 7170), null);
 });
 
+test('requires a one-point buffer beyond the reference high or low', () => {
+    assert.equal(getBreakoutDirection(7200, 7200.5, 7200, 7170, 1), null);
+    assert.equal(getBreakoutDirection(7200, 7201, 7200, 7170, 1), 'BUY');
+    assert.equal(getBreakoutDirection(7170, 7169, 7200, 7170, 1), 'SELL');
+    assert.equal(getBreakoutDirection(7170, 7169.5, 7200, 7170, 1), null);
+});
+
+test('allows entry when the first live price is already beyond the one-point breakout trigger', () => {
+    assert.equal(getBreakoutDirection(null, 7201, 7200, 7170, 1, true), 'BUY');
+    assert.equal(getBreakoutDirection(null, 7169, 7200, 7170, 1, true), 'SELL');
+    assert.equal(getBreakoutDirection(7202, 7202, 7200, 7170, 1, true), 'BUY');
+    assert.equal(getBreakoutDirection(7168, 7168, 7200, 7170, 1, true), 'SELL');
+    assert.equal(getBreakoutDirection(null, 7200.5, 7200, 7170, 1, true), null);
+});
+
 test('uses the 17:00 reference candle boundary for stops in either direction', () => {
     const reference = { high: 7200, low: 7170, range: 30 };
     assert.deepEqual(calculateCrudeLevels('BUY', 7201, reference, 2), {

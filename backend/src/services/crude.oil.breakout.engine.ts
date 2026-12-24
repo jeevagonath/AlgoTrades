@@ -10,6 +10,7 @@ import {
     calculateCrudeAtr,
     calculateCrudeTrailingLevels,
     calculateEstimatedRisk,
+    CRUDE_BREAKOUT_BUFFER,
     calculateReferenceCandle,
     calculateReferencePreview,
     getCompletedCrudeFiveMinuteCandles,
@@ -727,35 +728,37 @@ class CrudeOilBreakoutEngine {
                 if (day.mode === 'VIRTUAL') this.updatePnl(day);
             }
         } else if (this.state.enabled && day.reference
-            && day.status === 'READY' && getIstMinutes(new Date()) >= timeToMinutes(this.state.config.ENTRY_START_TIME)) {
+            && day.status === 'READY'
+            && nowMinutes >= timeToMinutes(this.state.config.ENTRY_START_TIME)
+            && !isSquareOffTime(
+                nowMinutes,
+                this.getSession(day.tradeDate).squareOffTime || this.state.config.SQUARE_OFF_TIME
+            )) {
             const previous = this.lastBreakoutPrice;
             this.lastBreakoutPrice = ltp;
-            if (previous === null) {
-                day.breakoutStatus = ltp > day.reference.high
-                    ? 'Above reference high; waiting for a fresh cross'
-                    : ltp < day.reference.low
-                        ? 'Below reference low; waiting for a fresh cross'
-                        : 'Monitoring for a genuine crossing';
-            } else {
-                const direction = getBreakoutDirection(previous, ltp, day.reference.high, day.reference.low);
-                if (direction) {
-                    if (canInitiateCrudeTrade(
-                        direction,
-                        day.buyTradeInitiated,
-                        day.sellTradeInitiated,
-                        day.status
-                    )) {
-                        day.breakoutStatus = `${direction} breakout detected`;
-                        day.triggerPrice = ltp;
-                        this.emitState();
-                        void this.initiateTrade(day, direction, ltp)
-                            .catch(error => this.handleBackgroundError('Entry processing failed', error));
-                    } else {
-                        day.breakoutStatus = `${direction} trade already used today; waiting for the opposite breakout`;
-                    }
-                } else if (ltp <= day.reference.high && ltp >= day.reference.low) {
-                    day.breakoutStatus = 'Price is inside the reference range';
-                }
+            const direction = getBreakoutDirection(
+                previous,
+                ltp,
+                day.reference.high,
+                day.reference.low,
+                CRUDE_BREAKOUT_BUFFER,
+                true
+            );
+            if (direction && canInitiateCrudeTrade(
+                direction,
+                day.buyTradeInitiated,
+                day.sellTradeInitiated,
+                day.status
+            )) {
+                day.breakoutStatus = `${direction} breakout detected`;
+                day.triggerPrice = ltp;
+                this.emitState();
+                void this.initiateTrade(day, direction, ltp)
+                    .catch(error => this.handleBackgroundError('Entry processing failed', error));
+            } else if (direction) {
+                day.breakoutStatus = `${direction} trade already used today; waiting for the opposite breakout`;
+            } else if (ltp <= day.reference.high && ltp >= day.reference.low) {
+                day.breakoutStatus = 'Price is inside the reference range';
             }
         }
 
@@ -790,6 +793,12 @@ class CrudeOilBreakoutEngine {
             }
 
             if (this.state.day && ['ENTERING', 'ACTIVE', 'EXITING'].includes(this.state.day.status)) {
+                if (this.state.day.status === 'ENTERING'
+                    && this.state.day.mode === 'VIRTUAL'
+                    && !this.isEntering) {
+                    await this.completeVirtualEntry(this.state.day);
+                    return;
+                }
                 if (this.state.day.mode === 'LIVE') await this.reconcileLiveDay(this.state.day);
                 if (this.state.day.status === 'ACTIVE') {
                     await this.refreshActivePrice(this.state.day);
@@ -894,11 +903,11 @@ class CrudeOilBreakoutEngine {
             day.lastPriceAt = new Date().toISOString();
             day.priceSource = 'REST';
             this.lastBreakoutPrice = price;
-            day.breakoutStatus = price > day.reference.high
-                ? 'Above reference high; waiting for a fresh cross'
-                : price < day.reference.low
-                    ? 'Below reference low; waiting for a fresh cross'
-                    : 'Monitoring for a genuine crossing';
+            day.breakoutStatus = price > day.reference.high + CRUDE_BREAKOUT_BUFFER
+                ? 'Above BUY trigger; entry eligible on live tick'
+                : price < day.reference.low - CRUDE_BREAKOUT_BUFFER
+                    ? 'Below SELL trigger; entry eligible on live tick'
+                    : 'Monitoring for breakout';
             await this.persistDay('READY');
             this.state.status = 'WAITING_FOR_BREAKOUT';
         } catch (error) {
@@ -1252,18 +1261,7 @@ class CrudeOilBreakoutEngine {
                 await this.checkLivePreconditions(day);
                 await this.submitLiveEntry(day);
             } else {
-                day.entryPrice = triggerPrice;
-                day.openedQuantity = quantity;
-                day.openQuantity = quantity;
-                day.entryOrder.status = 'COMPLETE';
-                day.entryOrder.filledQuantity = quantity;
-                day.entryOrder.averagePrice = triggerPrice;
-                this.setLevels(day, triggerPrice);
-                day.status = 'ACTIVE';
-                await this.persistDay('ACTIVE');
-                await this.refreshCrudeMargin(day);
-                await this.log(day.tradeDate, 'info',
-                    `[VIRTUAL] ${direction} ${day.contract.symbol} ${quantity} units at ₹${triggerPrice.toFixed(2)}; SL ₹${day.stopLoss.toFixed(2)}, target ₹${day.target.toFixed(2)}`);
+                await this.completeVirtualEntry(day);
             }
             this.emitState();
         } catch (error) {
@@ -1302,6 +1300,36 @@ class CrudeOilBreakoutEngine {
         } finally {
             this.isEntering = false;
         }
+    }
+
+    private async completeVirtualEntry(day: CrudeDay): Promise<void> {
+        const order = day.entryOrder;
+        if (!day.contract || !day.reference || !day.direction || !order
+            || !isPositiveNumber(day.triggerPrice) || !Number.isInteger(day.requestedQuantity)
+            || day.requestedQuantity <= 0) {
+            throw new Error('Cannot recover the virtual Crude entry: its contract, signal, price, or quantity is missing');
+        }
+
+        const price = isPositiveNumber(day.entryPrice) ? day.entryPrice : day.triggerPrice;
+        day.entryPrice = price;
+        day.openedQuantity = day.requestedQuantity;
+        day.openQuantity = day.requestedQuantity;
+        order.status = 'COMPLETE';
+        order.filledQuantity = day.requestedQuantity;
+        order.averagePrice = price;
+        this.setLevels(day, price);
+        day.status = 'ACTIVE';
+        day.breakoutStatus = `${day.direction} virtual trade active`;
+        day.error = null;
+        this.state.day = day;
+        this.state.status = 'ACTIVE';
+        if (this.state.lastError?.includes('Crude entry is already used or another position is active')) {
+            this.state.lastError = null;
+        }
+        await this.persistDay('ACTIVE');
+        await this.refreshCrudeMargin(day);
+        await this.log(day.tradeDate, 'info',
+            `[VIRTUAL] ${day.direction} ${day.contract.symbol} ${day.requestedQuantity} units at ₹${price.toFixed(2)}; SL ₹${day.stopLoss.toFixed(2)}, target ₹${day.target.toFixed(2)}`);
     }
 
     private hasUnusedDirection(day: CrudeDay): boolean {

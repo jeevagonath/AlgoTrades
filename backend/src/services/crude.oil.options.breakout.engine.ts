@@ -10,10 +10,12 @@ import {
     calculateCrudeTrailingLevels,
     calculateReferenceCandle,
     calculateReferencePreview,
+    CRUDE_BREAKOUT_BUFFER,
     getCompletedCrudeFiveMinuteCandles,
     getContractExpiry,
     getIstDateKey,
     getIstMinutes,
+    getBreakoutDirection,
     isSquareOffTime,
     selectCrudeContract,
     type BreakoutDirection,
@@ -672,6 +674,7 @@ class CrudeOilOptionsBreakoutEngine {
         day.previousPrice = price;
         day.lastPriceAt = new Date().toISOString();
         const trade = day.activeTrade;
+        const nowMinutes = getIstMinutes(new Date());
         if (trade) {
             trade.underlyingPrice = price;
             trade.underlyingHigh = Math.max(trade.underlyingHigh, price);
@@ -687,14 +690,19 @@ class CrudeOilOptionsBreakoutEngine {
                 void this.requestExit(trade).catch(error => this.handleError('Underlying-triggered option exit failed', error));
             }
         } else if (this.state.enabled && day.reference && day.status === 'READY'
-            && getIstMinutes(new Date()) >= timeToMinutes(this.state.config.ENTRY_START_TIME)) {
-            const direction = previous === null
-                ? null
-                : (previous <= day.reference.high && price > day.reference.high)
-                    ? 'BUY'
-                    : (previous >= day.reference.low && price < day.reference.low)
-                        ? 'SELL'
-                        : null;
+            && nowMinutes >= timeToMinutes(this.state.config.ENTRY_START_TIME)
+            && !isSquareOffTime(
+                nowMinutes,
+                this.getSession(day.tradeDate).squareOffTime || this.state.config.SQUARE_OFF_TIME
+            )) {
+            const direction = getBreakoutDirection(
+                previous,
+                price,
+                day.reference.high,
+                day.reference.low,
+                CRUDE_BREAKOUT_BUFFER,
+                true
+            );
             if (direction) {
                 const sideUsed = direction === 'BUY' ? day.callTradeInitiated : day.putTradeInitiated;
                 if (!sideUsed) {
@@ -723,30 +731,25 @@ class CrudeOilOptionsBreakoutEngine {
         let trade: CrudeOptionsTrade | null = null;
         try {
             const optionType: CrudeOptionType = direction === 'BUY' ? 'CE' : 'PE';
-            const searchResults = await shoonya.searchScrip('MCX', this.state.config.INSTRUMENT);
-            const contracts = Array.isArray(searchResults) ? searchResults as CrudeOptionContract[] : [];
-            let selected: CrudeOptionContract;
-            try {
-                selected = selectCrudeOptionContract(
-                    contracts,
-                    this.state.config.INSTRUMENT,
-                    day.futureContract.expiry,
-                    day.tradeDate,
-                    optionType,
-                    triggerPrice
-                );
-            } catch {
-                const fallbackResults = await shoonya.searchScrip('MCX', `${this.state.config.INSTRUMENT} ${optionType}`);
-                const moreContracts = Array.isArray(fallbackResults) ? fallbackResults as CrudeOptionContract[] : [];
-                selected = selectCrudeOptionContract(
-                    [...contracts, ...moreContracts],
-                    this.state.config.INSTRUMENT,
-                    day.futureContract.expiry,
-                    day.tradeDate,
-                    optionType,
-                    triggerPrice
-                );
+            const chainResults = await shoonya.getOptionChain(
+                'MCX',
+                day.futureContract.symbol,
+                Math.round(triggerPrice / 50) * 50,
+                30
+            );
+            const contracts = Array.isArray(chainResults) ? chainResults as CrudeOptionContract[] : [];
+            if (contracts.length === 0) {
+                throw new Error(`Shoonya returned an empty MCX option chain for ${day.futureContract.symbol}`);
             }
+            const selected: CrudeOptionContract = selectCrudeOptionContract(
+                contracts,
+                this.state.config.INSTRUMENT,
+                day.futureContract.expiry,
+                day.tradeDate,
+                optionType,
+                triggerPrice,
+                day.futureContract.symbol
+            );
             const token = String(selected.token);
             const quote: any = await shoonya.getQuotes('MCX', token);
             const optionPrice = Number(quote?.lp);
@@ -775,7 +778,7 @@ class CrudeOilOptionsBreakoutEngine {
                 optionContract: {
                     token,
                     symbol: String(selected.tsym),
-                    expiry: getContractExpiry(selected) || '',
+                    expiry: getContractExpiry(selected) || day.futureContract.expiry,
                     strike: Number(selected.strprc),
                     type: optionType,
                     lotSize
@@ -845,14 +848,7 @@ class CrudeOilOptionsBreakoutEngine {
                 `${optionType} breakout at underlying ${triggerPrice}; selected ${trade.optionContract.symbol}, SL ${levels.stopLoss}, target ${levels.target}`);
 
             if (trade.mode === 'VIRTUAL') {
-                trade.entryPrice = optionPrice;
-                trade.openedQuantity = quantity;
-                trade.openQuantity = quantity;
-                trade.entryTime = new Date().toISOString();
-                trade.status = 'ACTIVE';
-                day.status = 'ACTIVE';
-                this.state.status = 'ACTIVE';
-                await this.persistDay('ACTIVE');
+                await this.activateVirtualTrade(day, trade, optionPrice, quantity);
                 return;
             }
             await this.prepareLiveEntry(trade);
@@ -917,6 +913,15 @@ class CrudeOilOptionsBreakoutEngine {
         if (this.processingTrades.has(trade.tradeId)) return;
         this.processingTrades.add(trade.tradeId);
         try {
+            if (trade.mode === 'VIRTUAL' && trade.status === 'ENTERING' && !this.isEntering) {
+                await this.activateVirtualTrade(
+                    day,
+                    trade,
+                    trade.entryPrice > 0 ? trade.entryPrice : trade.optionPrice,
+                    trade.requestedQuantity
+                );
+                return;
+            }
             if (trade.mode === 'LIVE') await this.reconcileLiveTrade(day, trade);
             if (day.activeTrade !== trade) return;
             if (trade.status === 'COMPLETE' || trade.status === 'REJECTED') {
@@ -951,6 +956,33 @@ class CrudeOilOptionsBreakoutEngine {
         } finally {
             this.processingTrades.delete(trade.tradeId);
         }
+    }
+
+    private async activateVirtualTrade(
+        day: CrudeOptionsDay,
+        trade: CrudeOptionsTrade,
+        entryPrice: number,
+        quantity: number
+    ): Promise<void> {
+        if (!Number.isFinite(entryPrice) || entryPrice <= 0
+            || !Number.isInteger(quantity) || quantity <= 0) {
+            throw new Error('Cannot recover the virtual Crude Options entry: its premium or quantity is invalid');
+        }
+
+        trade.entryPrice = entryPrice;
+        trade.openedQuantity = quantity;
+        trade.openQuantity = quantity;
+        trade.entryTime ||= new Date().toISOString();
+        trade.status = 'ACTIVE';
+        trade.entryOrder.status = 'COMPLETE';
+        trade.entryOrder.filledQuantity = quantity;
+        trade.entryOrder.averagePrice = entryPrice;
+        day.status = 'ACTIVE';
+        this.state.status = 'ACTIVE';
+        if (this.state.lastError?.includes('Another engine instance already claimed the Crude Options')) {
+            this.state.lastError = null;
+        }
+        await this.persistDay('ACTIVE');
     }
 
     private async requestExit(trade: CrudeOptionsTrade): Promise<void> {

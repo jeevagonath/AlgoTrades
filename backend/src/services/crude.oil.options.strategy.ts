@@ -26,19 +26,22 @@ export function selectCrudeOptionContract<T extends CrudeOptionContract>(
     futureExpiry: string,
     tradeDate: string,
     type: CrudeOptionType,
-    underlyingPrice: number
+    underlyingPrice: number,
+    futureSymbol?: string
 ): T {
     if (!Number.isFinite(underlyingPrice) || underlyingPrice <= 0) {
         throw new Error('A valid crude futures price is required to select the ATM option');
     }
 
     const futureMonth = futureExpiry.slice(0, 7);
+    const normalizedFutureSymbol = String(futureSymbol || '').toUpperCase().replace(/\s+/g, '');
     const candidates = contracts
         .filter(contract => {
             const symbol = String(contract.tsym || '').toUpperCase().replace(/\s+/g, '');
             const followingCharacter = symbol.slice(instrument.length, instrument.length + 1);
             const exchange = String(contract.exch || 'MCX').toUpperCase();
-            const expiry = getContractExpiry(contract);
+            const expiry = getContractExpiry(contract)
+                || (normalizedFutureSymbol && symbol.startsWith(normalizedFutureSymbol) ? futureExpiry : null);
             const strike = Number(contract.strprc);
             return exchange === 'MCX'
                 && symbol.startsWith(instrument)

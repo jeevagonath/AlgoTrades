@@ -2,6 +2,7 @@ import { getDirectionalLimitPrice, roundPriceToTick } from './order.pricing';
 
 export type CrudeInstrument = 'CRUDEOIL' | 'CRUDEOILM';
 export type BreakoutDirection = 'BUY' | 'SELL';
+export const CRUDE_BREAKOUT_BUFFER = 1;
 
 export interface CrudeContract {
     token?: string;
@@ -264,11 +265,24 @@ export function getBreakoutDirection(
     previousPrice: number | null,
     currentPrice: number,
     referenceHigh: number,
-    referenceLow: number
+    referenceLow: number,
+    buffer = 0,
+    enterIfAlreadyBeyond = false
 ): BreakoutDirection | null {
-    if (previousPrice === null || !Number.isFinite(previousPrice) || !Number.isFinite(currentPrice)) return null;
-    if (previousPrice <= referenceHigh && currentPrice > referenceHigh) return 'BUY';
-    if (previousPrice >= referenceLow && currentPrice < referenceLow) return 'SELL';
+    if (![currentPrice, referenceHigh, referenceLow, buffer].every(Number.isFinite)
+        || buffer < 0) return null;
+    const buyTrigger = referenceHigh + buffer;
+    const sellTrigger = referenceLow - buffer;
+    if (enterIfAlreadyBeyond && previousPrice === null) {
+        if (currentPrice >= buyTrigger) return 'BUY';
+        if (currentPrice <= sellTrigger) return 'SELL';
+        return null;
+    }
+    if (previousPrice === null || !Number.isFinite(previousPrice)) return null;
+    if (previousPrice <= buyTrigger && currentPrice >= buyTrigger && currentPrice > previousPrice) return 'BUY';
+    if (previousPrice >= sellTrigger && currentPrice <= sellTrigger && currentPrice < previousPrice) return 'SELL';
+    if (enterIfAlreadyBeyond && currentPrice >= buyTrigger && previousPrice >= buyTrigger) return 'BUY';
+    if (enterIfAlreadyBeyond && currentPrice <= sellTrigger && previousPrice <= sellTrigger) return 'SELL';
     return null;
 }
 

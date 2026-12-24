@@ -29,6 +29,26 @@ test('supports CRUDEOILM independently from the CRUDEOIL root', () => {
     assert.equal(selected.token, 'mini');
 });
 
+test('uses the requested futures symbol to identify chain contracts without expiry metadata', () => {
+    const chain = [{
+        exch: 'MCX',
+        token: 'jan-pe',
+        tsym: 'CRUDEOIL19JAN27P7500',
+        optt: 'PE',
+        strprc: '7500'
+    }];
+    const selected = selectCrudeOptionContract(
+        chain,
+        'CRUDEOIL',
+        '2027-01-19',
+        '2026-12-24',
+        'PE',
+        7511,
+        'CRUDEOIL19JAN27'
+    );
+    assert.equal(selected.token, 'jan-pe');
+});
+
 test('detects stop and target using the underlying future direction', () => {
     assert.equal(getCrudeOptionExitReason('BUY', 99, 100, 120), 'STOP_LOSS');
     assert.equal(getCrudeOptionExitReason('BUY', 120, 100, 120), 'TARGET');
