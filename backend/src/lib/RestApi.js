@@ -18,6 +18,46 @@ function logToDisk(message) {
   fs.appendFileSync(logFile, logMessage);
 }
 
+function redactSensitiveValues(value) {
+  if (Array.isArray(value)) return value.map(redactSensitiveValues);
+  if (!value || typeof value !== 'object') return value;
+
+  const sensitiveField = /^(jkey|pwd|password|factor2|totp|appkey|secret|secretkey|susertoken|access_token|authorization)$/i;
+  return Object.fromEntries(Object.entries(value).map(([key, child]) => [
+    key,
+    sensitiveField.test(key) ? '[REDACTED]' : redactSensitiveValues(child)
+  ]));
+}
+
+function redactRequestBody(data) {
+  if (typeof data !== 'string') return '[omitted non-string request body]';
+
+  try {
+    const params = new URLSearchParams(data);
+    for (const [key, value] of params.entries()) {
+      if (key.toLowerCase() === 'jkey') {
+        params.set(key, '[REDACTED]');
+      } else if (key.toLowerCase() === 'jdata') {
+        try {
+          params.set(key, JSON.stringify(redactSensitiveValues(JSON.parse(value))));
+        } catch {
+          params.set(key, '[REDACTED; invalid JSON]');
+        }
+      }
+    }
+
+    if (params.has('jData') || params.has('jKey')) return params.toString();
+  } catch {
+    return '[omitted unrecognized request body]';
+  }
+
+  try {
+    return JSON.stringify(redactSensitiveValues(JSON.parse(data)));
+  } catch {
+    return '[omitted unrecognized request body]';
+  }
+}
+
 var NorenRestApi = function (params) {
   var self = this;
   self.__susertoken = "";
@@ -57,7 +97,7 @@ var NorenRestApi = function (params) {
   axios.defaults.timeout = API.timeout || 10000;
 
   axios.interceptors.request.use(req => {
-    const logMsg = `REQUEST: ${req.method} ${req.url}\nPayload: ${req.data}`;
+    const logMsg = `REQUEST: ${req.method} ${req.url}\nPayload: ${redactRequestBody(req.data)}`;
     try { logToDisk(logMsg); } catch (e) { }
     //console.log(`[Shoonya API] ${req.method} ${req.url}`);
     return req;
@@ -67,7 +107,7 @@ var NorenRestApi = function (params) {
 
   // Add a response interceptor
   axios.interceptors.response.use(response => {
-    const logMsg = `RESPONSE: ${response.config.url}\nStatus: ${response.status}\nData: ${JSON.stringify(response.data)}`;
+    const logMsg = `RESPONSE: ${response.config.url}\nStatus: ${response.status}\nData: ${JSON.stringify(redactSensitiveValues(response.data))}`;
     try { logToDisk(logMsg); } catch (e) { }
 
     if (response.status === 200) {
@@ -75,7 +115,7 @@ var NorenRestApi = function (params) {
     }
     return response.data;
   }, error => {
-    const logMsg = `ERROR: ${error.config?.url}\nMessage: ${error.message}\nDetail: ${JSON.stringify(error.response?.data || {})}`;
+    const logMsg = `ERROR: ${error.config?.url}\nMessage: ${error.message}\nDetail: ${JSON.stringify(redactSensitiveValues(error.response?.data || {}))}`;
     try { logToDisk(logMsg); } catch (e) { }
     console.error(`[Shoonya API Error] ${error.message}`);
 
@@ -87,7 +127,7 @@ var NorenRestApi = function (params) {
 
     // Debug: Log full error details to console
     if (error.response && error.response.data) {
-      console.error('[Shoonya API Valid Error Data]', JSON.stringify(error.response.data, null, 2));
+      console.error('[Shoonya API Valid Error Data]', JSON.stringify(redactSensitiveValues(error.response.data), null, 2));
     }
 
     return Promise.reject(errorObj);

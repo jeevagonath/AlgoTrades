@@ -3,10 +3,21 @@ import { shoonya } from '../services/shoonya.service';
 import { nseService } from '../services/nse.service';
 import axios from 'axios';
 
-function isOptionChainUrl(url: unknown): url is string {
+function redactSensitiveData(value: any): any {
+    if (Array.isArray(value)) return value.map(redactSensitiveData);
+    if (!value || typeof value !== 'object') return value;
+    const sensitiveField = /^(jkey|pwd|password|factor2|totp|appkey|secret|secretkey|susertoken|access_token|authorization)$/i;
+    return Object.fromEntries(Object.entries(value).map(([key, child]) => [
+        key,
+        sensitiveField.test(key) ? '[REDACTED]' : redactSensitiveData(child)
+    ]));
+}
+
+function isInstrumentLookupUrl(url: unknown): url is string {
     if (typeof url !== 'string') return false;
     try {
-        return new URL(url).pathname.replace(/\/+$/, '').toLowerCase().endsWith('/getoptionchain');
+        const path = new URL(url).pathname.replace(/\/+$/, '').toLowerCase();
+        return path.endsWith('/getoptionchain') || path.endsWith('/searchscrip');
     } catch {
         return false;
     }
@@ -69,7 +80,7 @@ export async function proxyRoutes(app: FastifyInstance) {
                     'Content-Type': 'application/x-www-form-urlencoded',
                 },
                 payload: {
-                    jData: data,
+                    jData: redactSensitiveData(data),
                     jKey: '[REDACTED; sent]'
                 }
             };
@@ -81,44 +92,55 @@ export async function proxyRoutes(app: FastifyInstance) {
                     'Content-Type': 'application/x-www-form-urlencoded',
                 },
             });
-            if (isOptionChainUrl(url)) {
-                console.info('[Proxy] Shoonya GetOptionChain response:', JSON.stringify({
+            const isAxiosResponse = response && typeof response === 'object'
+                && 'status' in response && 'data' in response && 'config' in response;
+            const responseData = isAxiosResponse ? response.data : response;
+            const responseStatus = isAxiosResponse ? response.status : 200;
+            if (isInstrumentLookupUrl(url)) {
+                console.info('[Proxy] Shoonya instrument lookup response:', JSON.stringify({
                     url,
-                    httpStatus: response.status,
-                    data: response.data
+                    httpStatus: responseStatus,
+                    data: responseData
                 }, null, 2));
             }
 
             return {
                 status: 'success',
-                data: response.data,
+                data: responseData,
                 requestSent: requestLog // Include request details in response
             };
         } catch (err: any) {
             console.error('Proxy error:', err.message);
 
-            if (err.response) {
-                if (isOptionChainUrl(url)) {
-                    console.error('[Proxy] Shoonya GetOptionChain error response:', JSON.stringify({
+            const upstreamStatus = err.response?.status ?? err.status;
+            const upstreamData = err.response?.data ?? err.data;
+            const hasUpstreamResponse = Boolean(err.response)
+                || (typeof err === 'object' && err !== null && 'data' in err);
+            if (hasUpstreamResponse) {
+                if (isInstrumentLookupUrl(url)) {
+                    console.error('[Proxy] Shoonya instrument lookup error response:', JSON.stringify({
                         url,
-                        httpStatus: err.response.status,
-                        data: err.response.data
+                        httpStatus: upstreamStatus,
+                        data: upstreamData
                     }, null, 2));
                 }
                 // Return detailed error from Shoonya API
                 const errorData = {
                     status: 'error',
-                    httpStatus: err.response.status,
-                    httpStatusText: err.response.statusText,
-                    shoonyaResponse: err.response.data,
-                    message: err.response.data?.emsg || err.response.data?.message || 'API request failed',
+                    httpStatus: upstreamStatus,
+                    httpStatusText: err.response?.statusText || '',
+                    shoonyaResponse: upstreamData,
+                    message: upstreamData?.emsg || upstreamData?.message || err.message || 'API request failed',
                     details: {
                         url: url,
-                        requestData: data
+                        requestData: redactSensitiveData(data)
                     }
                 };
 
-                return reply.status(err.response.status).send(errorData);
+                const status = Number.isInteger(upstreamStatus) && upstreamStatus >= 400 && upstreamStatus <= 599
+                    ? upstreamStatus
+                    : 502;
+                return reply.status(status).send(errorData);
             }
 
             return reply.status(500).send({
@@ -126,7 +148,7 @@ export async function proxyRoutes(app: FastifyInstance) {
                 message: err.message || 'Proxy request failed',
                 details: {
                     url: url,
-                    requestData: data
+                    requestData: redactSensitiveData(data)
                 }
             });
         }
