@@ -825,6 +825,12 @@ class CrudeOilBreakoutEngine {
                 this.state.status = 'DISABLED';
                 return;
             }
+            if (this.state.lastError === 'Shoonya disconnected; the Crude strategy is waiting for a live market session') {
+                this.state.lastError = null;
+                if (this.lastLoggedError === 'Shoonya disconnected; the Crude strategy is waiting for a live market session') {
+                    this.lastLoggedError = '';
+                }
+            }
 
             const session = this.getSession(tradeDate);
             if (!session.isTradingDay) {
