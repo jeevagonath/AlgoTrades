@@ -17,6 +17,7 @@ import {
     canInitiateCrudeTrade,
     classifyCrudeEntryFill,
     getBreakoutDirection,
+    getCrudeBreakoutTriggerPrice,
     getContractExpiry,
     getIstDateKey,
     getIstMinutes,
@@ -750,10 +751,16 @@ class CrudeOilBreakoutEngine {
                 day.sellTradeInitiated,
                 day.status
             )) {
+                const triggerPrice = getCrudeBreakoutTriggerPrice(
+                    direction,
+                    day.reference.high,
+                    day.reference.low,
+                    CRUDE_BREAKOUT_BUFFER
+                );
                 day.breakoutStatus = `${direction} breakout detected`;
-                day.triggerPrice = ltp;
+                day.triggerPrice = triggerPrice;
                 this.emitState();
-                void this.initiateTrade(day, direction, ltp)
+                void this.initiateTrade(day, direction, triggerPrice)
                     .catch(error => this.handleBackgroundError('Entry processing failed', error));
             } else if (direction) {
                 day.breakoutStatus = `${direction} trade already used today; waiting for the opposite breakout`;

@@ -286,6 +286,19 @@ export function getBreakoutDirection(
     return null;
 }
 
+export function getCrudeBreakoutTriggerPrice(
+    direction: BreakoutDirection,
+    referenceHigh: number,
+    referenceLow: number,
+    buffer = CRUDE_BREAKOUT_BUFFER
+): number {
+    if (![referenceHigh, referenceLow, buffer].every(Number.isFinite)
+        || referenceHigh <= referenceLow || referenceLow <= 0 || buffer < 0) {
+        throw new Error('Reference high, low, and breakout buffer must be valid positive prices');
+    }
+    return direction === 'BUY' ? referenceHigh + buffer : referenceLow - buffer;
+}
+
 export function calculateCrudeLevels(
     direction: BreakoutDirection,
     entryPrice: number,

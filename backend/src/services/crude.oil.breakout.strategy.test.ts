@@ -11,6 +11,7 @@ import {
     canInitiateCrudeTrade,
     classifyCrudeEntryFill,
     getBreakoutDirection,
+    getCrudeBreakoutTriggerPrice,
     getContractExpiry,
     isSquareOffTime,
     offsetCrudeLimitPrice,
@@ -70,6 +71,11 @@ test('allows entry when the first live price is already beyond the one-point bre
     assert.equal(getBreakoutDirection(7202, 7202, 7200, 7170, 1, true), 'BUY');
     assert.equal(getBreakoutDirection(7168, 7168, 7200, 7170, 1, true), 'SELL');
     assert.equal(getBreakoutDirection(null, 7200.5, 7200, 7170, 1, true), null);
+});
+
+test('uses the exact one-point breakout boundary as the entry trigger despite a price gap', () => {
+    assert.equal(getCrudeBreakoutTriggerPrice('BUY', 7572, 7498), 7573);
+    assert.equal(getCrudeBreakoutTriggerPrice('SELL', 7572, 7498), 7497);
 });
 
 test('uses the 17:00 reference candle boundary for stops in either direction', () => {

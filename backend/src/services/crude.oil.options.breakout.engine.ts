@@ -13,6 +13,7 @@ import {
     CRUDE_BREAKOUT_BUFFER,
     getCompletedCrudeFiveMinuteCandles,
     getContractExpiry,
+    getCrudeBreakoutTriggerPrice,
     getIstDateKey,
     getIstMinutes,
     getBreakoutDirection,
@@ -708,8 +709,14 @@ class CrudeOilOptionsBreakoutEngine {
             if (direction) {
                 const sideUsed = direction === 'BUY' ? day.callTradeInitiated : day.putTradeInitiated;
                 if (!sideUsed) {
-                    day.breakoutStatus = `${direction === 'BUY' ? 'CALL' : 'PUT'} breakout detected at ${price}`;
-                    void this.enterOption(day, direction, price)
+                    const triggerPrice = getCrudeBreakoutTriggerPrice(
+                        direction,
+                        day.reference.high,
+                        day.reference.low,
+                        CRUDE_BREAKOUT_BUFFER
+                    );
+                    day.breakoutStatus = `${direction === 'BUY' ? 'CALL' : 'PUT'} breakout detected at ${triggerPrice}`;
+                    void this.enterOption(day, direction, triggerPrice)
                         .catch(error => this.handleError('Crude Options entry failed', error));
                 } else {
                     day.breakoutStatus = `${direction === 'BUY' ? 'CALL' : 'PUT'} direction already used today`;
