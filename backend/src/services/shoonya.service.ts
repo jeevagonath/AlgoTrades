@@ -3,7 +3,15 @@ import { getDirectionalLimitPrice } from './order.pricing';
 import { getErrorMessage } from '../utils/error-message';
 
 const Api = require('../lib/RestApi');
+const { API } = require('../lib/config');
 import { db } from './supabase.service';
+
+function maskUid(value: unknown): string {
+    const uid = typeof value === 'string' ? value : '';
+    if (!uid) return '[missing]';
+    if (uid.length < 5) return '[redacted]';
+    return `${uid.slice(0, 2)}***${uid.slice(-2)}`;
+}
 
 class ShoonyaService {
     private api: any;
@@ -368,9 +376,33 @@ class ShoonyaService {
     }
 
     async getOptionChain(exchange: string, tradingsymbol: string, strikeprice: number, count: number = 50) {
+        const logDiagnostics = exchange.toUpperCase() === 'MCX';
+        const endpoint = `${API.loginEndpoint || API.endpoint}/GetOptionChain`;
+        if (logDiagnostics) {
+            console.info('[Shoonya GetOptionChain] Request', {
+                method: 'POST',
+                url: endpoint,
+                contentType: 'application/x-www-form-urlencoded',
+                jData: {
+                    uid: maskUid(this.api?.__username),
+                    exch: exchange,
+                    tsym: tradingsymbol,
+                    strprc: String(strikeprice),
+                    cnt: String(count)
+                },
+                jKey: this.api?.__susertoken ? '[REDACTED; sent]' : '[REDACTED; missing]'
+            });
+        }
         return new Promise((resolve, reject) => {
             this.api.get_option_chain(exchange, tradingsymbol, strikeprice, count)
                 .then((res: any) => {
+                    if (logDiagnostics) {
+                        console.info('[Shoonya GetOptionChain] Response', {
+                            stat: res?.stat,
+                            emsg: res?.emsg,
+                            values: res?.values
+                        });
+                    }
                     if (res.stat === 'Ok') {
                         resolve(res.values);
                     } else {
@@ -378,6 +410,9 @@ class ShoonyaService {
                     }
                 })
                 .catch((error: unknown) => {
+                    if (logDiagnostics) {
+                        console.error('[Shoonya GetOptionChain] Request failed:', getErrorMessage(error));
+                    }
                     reject(error instanceof Error ? error : new Error(getErrorMessage(error)));
                 });
         });
