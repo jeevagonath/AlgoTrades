@@ -1123,52 +1123,52 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                     onClick={() => handleInstrumentChange('NIFTY')}
                     aria-label="NIFTY Options workspace"
                     aria-current={selectedInstrument === 'NIFTY' ? 'page' : undefined}
-                    title="NIFTY Options"
+                    title="NIFTY Options (NO)"
                     className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${selectedInstrument === 'NIFTY'
                         ? 'bg-blue-600 text-white shadow-lg shadow-blue-900/20'
                         : 'text-slate-500 hover:bg-slate-100 hover:text-foreground dark:hover:bg-slate-800'
                         }`}
                 >
-                    <BarChart3 className="h-5 w-5" />
+                    <span aria-hidden="true" className="text-[11px] font-black tracking-tight">NO</span>
                 </button>
                 <button
                     type="button"
                     onClick={() => handleInstrumentChange('NIFTY_FUTURES')}
                     aria-label="NIFTY Futures workspace"
                     aria-current={selectedInstrument === 'NIFTY_FUTURES' ? 'page' : undefined}
-                    title="NIFTY Futures"
+                    title="NIFTY Futures (NF)"
                     className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${selectedInstrument === 'NIFTY_FUTURES'
                         ? 'bg-blue-600 text-white shadow-lg shadow-blue-900/20'
                         : 'text-slate-500 hover:bg-slate-100 hover:text-foreground dark:hover:bg-slate-800'
                         }`}
                 >
-                    <Activity className="h-5 w-5" />
+                    <span aria-hidden="true" className="text-[11px] font-black tracking-tight">NF</span>
                 </button>
                 <button
                     type="button"
                     onClick={() => handleInstrumentChange('CRUDE_BREAKOUT')}
                     aria-label="Crude Futures workspace"
                     aria-current={selectedInstrument === 'CRUDE_BREAKOUT' ? 'page' : undefined}
-                    title="Crude Futures"
+                    title="Crude Futures (CF)"
                     className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${selectedInstrument === 'CRUDE_BREAKOUT'
                         ? 'bg-blue-600 text-white shadow-lg shadow-blue-900/20'
                         : 'text-slate-500 hover:bg-slate-100 hover:text-foreground dark:hover:bg-slate-800'
                         }`}
                 >
-                    <Droplet className="h-5 w-5" />
+                    <span aria-hidden="true" className="text-[11px] font-black tracking-tight">CF</span>
                 </button>
                 <button
                     type="button"
                     onClick={() => handleInstrumentChange('CRUDE_OPTIONS')}
                     aria-label="Crude Options workspace"
                     aria-current={selectedInstrument === 'CRUDE_OPTIONS' ? 'page' : undefined}
-                    title="Crude Options"
+                    title="Crude Options (CO)"
                     className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${selectedInstrument === 'CRUDE_OPTIONS'
                         ? 'bg-blue-600 text-white shadow-lg shadow-blue-900/20'
                         : 'text-slate-500 hover:bg-slate-100 hover:text-foreground dark:hover:bg-slate-800'
                         }`}
                 >
-                    <Activity className="h-5 w-5" />
+                    <span aria-hidden="true" className="text-[11px] font-black tracking-tight">CO</span>
                 </button>
                 <button
                     type="button"
