@@ -2,7 +2,7 @@ import { useEffect, useState, useMemo } from 'react';
 import { calculateChargesForTrade, aggregateCharges } from '@/utils/chargesCalculator';
 import { Activity, ListOrdered, History, Bell, LogOut, TrendingUp, TrendingDown, Clock, Play, Pause, Octagon, Power, Search, Shield, Settings, Save, X, Menu, ChevronDown, BarChart3, CheckCircle2, Circle, RotateCcw, Code, Book, Droplet, Layers3 } from 'lucide-react';
 import { socketService, type SocketStatus } from '@/services/socket.service';
-import { strategyApi, authApi } from '@/services/api.service';
+import { strategyApi, authApi, niftyWeeklyApi, crudeBreakoutApi } from '@/services/api.service';
 import { formatTradingViewSymbol, getNiftySpotChartUrl, openTradingViewChart } from '@/utils/tradingview';
 import { formatOptionSymbol } from '@/utils/formatters';
 import { useAnimatedValue, useFlashOnChange } from '@/hooks/useAnimations';
@@ -39,6 +39,38 @@ const calculateLegPnL = (leg: LegState) => {
     const multiplier = leg.side === 'BUY' ? 1 : -1;
     return (currentPrice - leg.entryPrice) * leg.quantity * multiplier;
 };
+
+const toPnlNumber = (value: unknown): number => {
+    const number = Number(value);
+    return Number.isFinite(number) ? number : 0;
+};
+
+const formatHeaderPnl = (value: number): string => {
+    const amount = Math.abs(value).toLocaleString('en-IN', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+    });
+    return `${value < 0 ? '-' : '+'}₹${amount}`;
+};
+
+function HeaderPnlBadge({ label, value }: { label: string; value: number }) {
+    const colorClass = value > 0
+        ? 'text-emerald-600 dark:text-emerald-400'
+        : value < 0
+            ? 'text-rose-600 dark:text-rose-400'
+            : 'text-slate-500 dark:text-slate-400';
+
+    return (
+        <div
+            className="min-w-[120px] rounded-lg border border-border bg-background/70 px-2.5 py-1.5"
+            title={`${label} current gross P&L`}
+            aria-label={`${label} current gross P&L ${formatHeaderPnl(value)}`}
+        >
+            <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">{label}</div>
+            <div className={`mt-0.5 whitespace-nowrap font-mono text-xs font-bold ${colorClass}`}>{formatHeaderPnl(value)}</div>
+        </div>
+    );
+}
 
 const parseExpiryDate = (dateStr: string) => {
     if (!dateStr || dateStr === 'N/A') throw new Error('Invalid date');
@@ -376,6 +408,8 @@ const TaskTimer = ({ taskText }: { taskText: string }) => {
 const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowApiDocs: () => void }) => {
     const { theme, toggleTheme } = useTheme();
     const [pnl, setPnl] = useState(0);
+    const [niftyFuturesPnl, setNiftyFuturesPnl] = useState(0);
+    const [crudePnl, setCrudePnl] = useState(0);
 
     useEffect(() => {
         const formattedPnl = Math.abs(pnl).toLocaleString('en-IN', {
@@ -550,6 +584,7 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
         if (!testStrikes || testStrikes.length === 0) return pnl;
         return testStrikes.reduce((acc, leg) => acc + calculateLegPnL(leg), 0);
     }, [testStrikes, pnl]);
+    const niftyOptionsCurrentPnl = ['ACTIVE', 'ENTRY_DONE'].includes(status) ? realTimePnL : 0;
 
     useEffect(() => {
         socketService.connect();
@@ -695,6 +730,40 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
         };
         fetchData();
 
+        let receivedNiftyWeeklyUpdate = false;
+        const handleNiftyWeeklyState = (data: any) => {
+            receivedNiftyWeeklyUpdate = true;
+            const run = data?.activeRun;
+            const hasActiveRun = run && ['ENTERING', 'ACTIVE', 'EXITING'].includes(data.status);
+            setNiftyFuturesPnl(hasActiveRun
+                ? toPnlNumber(run.realizedPnl) + toPnlNumber(run.unrealizedPnl)
+                : 0);
+        };
+        const handleNiftyWeeklyPrice = (data: any) => {
+            receivedNiftyWeeklyUpdate = true;
+            setNiftyFuturesPnl(toPnlNumber(data?.realizedPnl) + toPnlNumber(data?.unrealizedPnl));
+        };
+        let receivedCrudeUpdate = false;
+        const handleCrudeState = (data: any) => {
+            receivedCrudeUpdate = true;
+            setCrudePnl(toPnlNumber(data?.day?.realizedPnl) + toPnlNumber(data?.day?.unrealizedPnl));
+        };
+
+        socketService.on('nifty_weekly_state', handleNiftyWeeklyState);
+        socketService.on('nifty_weekly_price', handleNiftyWeeklyPrice);
+        socketService.on('crude_breakout_state', handleCrudeState);
+
+        niftyWeeklyApi.getState()
+            .then((data: any) => {
+                if (!receivedNiftyWeeklyUpdate) handleNiftyWeeklyState(data);
+            })
+            .catch(error => console.error('Failed to fetch NIFTY futures P&L state:', error));
+        crudeBreakoutApi.getState()
+            .then((data: any) => {
+                if (!receivedCrudeUpdate) handleCrudeState(data);
+            })
+            .catch(error => console.error('Failed to fetch Crude P&L state:', error));
+
         socketService.on('price_update', (data: any) => {
             // Check for NIFTY update - Handled in IndicesWidget now
             if (data.token === '26000') return;
@@ -762,6 +831,9 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
 
         return () => {
             unmountStatus();
+            socketService.off('nifty_weekly_state', handleNiftyWeeklyState);
+            socketService.off('nifty_weekly_price', handleNiftyWeeklyPrice);
+            socketService.off('crude_breakout_state', handleCrudeState);
             // Cleanup socket listeners if needed
             socketService.off('system_log');
             socketService.off('strategy_state');
@@ -1097,6 +1169,11 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                             <span className={`w-1.5 h-1.5 rounded-full ${status === 'ACTIVE' ? 'bg-emerald-500' : 'bg-slate-400'}`} />
                             {status.replace(/_/g, ' ')}
                         </div>}
+                    </div>
+                    <div className="hidden 2xl:flex items-center gap-2" aria-label="Current strategy P&L">
+                        <HeaderPnlBadge label="NIFTY Options" value={niftyOptionsCurrentPnl} />
+                        <HeaderPnlBadge label="NIFTY Futures" value={niftyFuturesPnl} />
+                        <HeaderPnlBadge label="Crude" value={crudePnl} />
                     </div>
                     <div className="flex items-center gap-1 sm:gap-2 xl:gap-6">
                         {selectedInstrument === 'NIFTY' && (

@@ -296,7 +296,7 @@ class NiftyWeeklyEngine {
                     reason: data.reason || ''
                 };
             })
-            .filter((trade: any) => trade.status === 'COMPLETE' || trade.status === 'ACTIVE');
+            .filter((trade: any) => trade.status === 'COMPLETE');
 
         const grossPnl = trades.reduce((sum, trade) => sum + trade.grossPnl, 0);
         const charges = trades.reduce((sum, trade) => sum + trade.charges, 0);
