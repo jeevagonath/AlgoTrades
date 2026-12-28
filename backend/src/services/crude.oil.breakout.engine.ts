@@ -448,7 +448,9 @@ class CrudeOilBreakoutEngine {
             }
 
             this.startMarketDataListener();
-            this.timer = setInterval(() => { void this.tick(); }, ENGINE_INTERVAL_MS);
+            this.timer = setInterval(() => {
+                void this.tick().catch(error => this.handleBackgroundError('Engine cycle failed', error));
+            }, ENGINE_INTERVAL_MS);
             this.timer.unref();
             await this.tick();
         } catch (error) {
@@ -793,6 +795,17 @@ class CrudeOilBreakoutEngine {
             const nowMinutes = getIstMinutes(now);
             this.state.tradeDate = tradeDate;
 
+            if (!shoonya.isLoggedIn()) {
+                this.state.status = this.state.enabled ? 'WAITING_FOR_SESSION' : 'DISABLED';
+                this.state.lastError = this.state.enabled
+                    ? 'Shoonya session is unavailable; log in to resume Crude strategy market data'
+                    : null;
+                return;
+            }
+            if (this.state.lastError === 'Shoonya session is unavailable; log in to resume Crude strategy market data') {
+                this.state.lastError = null;
+            }
+
             if (this.state.day && this.state.day.openQuantity > 0
                 && this.state.day.tradeDate !== tradeDate
                 && this.state.day.status !== 'EXITING') {
@@ -832,20 +845,6 @@ class CrudeOilBreakoutEngine {
                     await this.processExit(this.state.day);
                 }
                 return;
-            }
-
-            if (!shoonya.isLoggedIn()) {
-                if (this.state.enabled) {
-                    throw new Error('Shoonya disconnected; the Crude strategy is waiting for a live market session');
-                }
-                this.state.status = 'DISABLED';
-                return;
-            }
-            if (this.state.lastError === 'Shoonya disconnected; the Crude strategy is waiting for a live market session') {
-                this.state.lastError = null;
-                if (this.lastLoggedError === 'Shoonya disconnected; the Crude strategy is waiting for a live market session') {
-                    this.lastLoggedError = '';
-                }
             }
 
             const session = this.getSession(tradeDate);

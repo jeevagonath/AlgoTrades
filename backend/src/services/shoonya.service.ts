@@ -32,8 +32,19 @@ class ShoonyaService {
 
     constructor() {
         this.api = new Api({});
+        this.api.onSessionExpired = () => this.handleSessionExpired();
         this.resumeSession();
         this.setupDaily4pmStop();
+    }
+
+    private handleSessionExpired(): void {
+        this.session = null;
+        this.api.setSessionDetails({});
+        this.stopWebSocket();
+        console.error('[Shoonya] Session expired; log in again to restore broker access.');
+        void db.clearSession().catch(error => {
+            console.error('[Shoonya] Failed to clear expired session from database:', error);
+        });
     }
 
     private async resumeSession() {
@@ -267,7 +278,9 @@ class ShoonyaService {
             const startAt = this.getNextIndiaTime(9, 0);
             const delayToStart = Math.max(0, startAt.getTime() - Date.now());
             this.dailyStartTimer = setTimeout(() => {
-                this.startWebSocketAt9am();
+                void this.startWebSocketAt9am().catch(error => {
+                    console.error('[Shoonya] Scheduled WebSocket startup failed:', error);
+                });
                 this.scheduleMarketLifecycle();
             }, delayToStart);
 
@@ -283,7 +296,9 @@ class ShoonyaService {
 
         if (this.shouldRunMarketWebSocket()) {
             this.intentionalStop = false;
-            void this.startWebSocket();
+            void this.startWebSocket().catch(error => {
+                console.error('[Shoonya] WebSocket startup failed:', error);
+            });
         }
     }
 
@@ -642,7 +657,7 @@ class ShoonyaService {
     }
 
     isLoggedIn() {
-        return !!this.session && !!this.session.susertoken;
+        return !!this.session?.susertoken && !!this.api.__susertoken;
     }
 
     async placeOrder(orderParams: any) {

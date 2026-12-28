@@ -303,7 +303,9 @@ class CrudeOilOptionsBreakoutEngine {
                 this.state.status = this.state.enabled ? 'ARMED' : 'DISABLED';
             }
             this.startMarketDataListener();
-            this.timer = setInterval(() => { void this.tick(); }, ENGINE_INTERVAL_MS);
+            this.timer = setInterval(() => {
+                void this.tick().catch(error => this.handleError('Engine cycle failed', error));
+            }, ENGINE_INTERVAL_MS);
             this.timer.unref();
             await this.tick();
         } catch (error) {
@@ -444,6 +446,16 @@ class CrudeOilOptionsBreakoutEngine {
             this.state.tradeDate = tradeDate;
             await this.ensureDay(tradeDate);
             const day = this.state.day!;
+            if (!shoonya.isLoggedIn()) {
+                this.state.status = this.state.enabled ? 'WAITING_FOR_SESSION' : 'DISABLED';
+                this.state.lastError = this.state.enabled
+                    ? 'Shoonya session is unavailable; log in to resume Crude Options market data'
+                    : null;
+                return;
+            }
+            if (this.state.lastError === 'Shoonya session is unavailable; log in to resume Crude Options market data') {
+                this.state.lastError = null;
+            }
             const session = this.getSession(tradeDate);
             if (!session.isTradingDay) {
                 if (day.status !== 'NO_TRADE') await this.persistDay('NO_TRADE');
@@ -1379,7 +1391,7 @@ class CrudeOilOptionsBreakoutEngine {
                 item && (item.orderId === String(order?.norenordno || '') || item.tag === String(order?.remarks || ''))
             )) {
                 this.lastBrokerSyncAt = 0;
-                void this.tick();
+                void this.tick().catch(error => this.handleError('Broker order update processing failed', error));
             }
         }).catch(error => this.handleError('Shoonya WebSocket startup failed', error));
     }

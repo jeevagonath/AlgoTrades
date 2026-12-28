@@ -119,18 +119,22 @@ var NorenRestApi = function (params) {
     try { logToDisk(logMsg); } catch (e) { }
     console.error(`[Shoonya API Error] ${error.message}`);
 
-    let errorObj = {
-      status: error.response?.status || 500,
-      message: error.message,
-      data: error.response?.data
-    };
+    if (error.response?.status === 401) {
+      try {
+        self.onSessionExpired?.();
+      } catch (sessionError) {
+        console.error('[Shoonya] Failed to invalidate expired session:', sessionError);
+      }
+    }
 
-    // Debug: Log full error details to console
     if (error.response && error.response.data) {
       console.error('[Shoonya API Valid Error Data]', JSON.stringify(redactSensitiveValues(error.response.data), null, 2));
     }
 
-    return Promise.reject(errorObj);
+    const apiError = new Error(error.response?.data?.emsg || error.message);
+    apiError.status = error.response?.status || 500;
+    apiError.data = error.response?.data;
+    return Promise.reject(apiError);
   });
 
 
