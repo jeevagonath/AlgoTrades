@@ -64,9 +64,47 @@ test('uses the requested futures symbol to identify chain contracts without expi
         '2026-12-24',
         'PE',
         7511,
-        'CRUDEOIL19JAN27'
+        'CRUDEOIL 19JAN2027 FUT'
     );
     assert.equal(selected.token, 'jan-pe');
+});
+
+test('derives active-month expiry from MCX option symbols when the chain omits expiry metadata', () => {
+    const chain: CrudeOptionContract[] = [
+        { exch: 'MCX', token: 'jan-pe', tsym: 'CRUDEOIL19JAN27P7500', optt: 'P', strprc: '7500' },
+        { exch: 'MCX', token: 'feb-pe', tsym: 'CRUDEOIL19FEB27P7500', optt: 'P', strprc: '7500' }
+    ];
+    const selected = selectCrudeOptionContract(
+        chain,
+        'CRUDEOIL',
+        '2027-01-19',
+        '2026-12-28',
+        'PE',
+        7500,
+        'CRUDEOIL 19JAN2027 FUT'
+    );
+    assert.equal(selected.token, 'jan-pe');
+});
+
+test('accepts Shoonya MCX option-chain PE fields with an option expiry before the futures expiry', () => {
+    const chain: CrudeOptionContract[] = [{
+        exch: 'MCX',
+        token: '588841',
+        tsym: 'CRUDEOIL15JAN27P7450',
+        optt: 'PE',
+        strprc: '7450.00',
+        instname: 'OPTFUT'
+    }];
+    const selected = selectCrudeOptionContract(
+        chain,
+        'CRUDEOIL',
+        '2027-01-19',
+        '2026-12-28',
+        'PE',
+        7450,
+        'CRUDEOIL19JAN2027FUT'
+    );
+    assert.equal(selected.token, '588841');
 });
 
 test('detects stop and target using the underlying future direction', () => {

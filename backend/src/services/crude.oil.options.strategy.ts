@@ -39,6 +39,29 @@ export function selectCrudeOptionSeedContract<T extends CrudeOptionContract>(
     return selected;
 }
 
+function getCrudeOptionExpiry(
+    contract: CrudeOptionContract,
+    instrument: CrudeInstrument,
+    futureExpiry: string,
+    futureSymbol: string
+): string | null {
+    const exchangeExpiry = getContractExpiry(contract);
+    if (exchangeExpiry) return exchangeExpiry;
+
+    const symbol = String(contract.tsym || '').toUpperCase().replace(/\s+/g, '');
+    const symbolExpiry = new RegExp(
+        `^${instrument}(\\d{1,2}(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)(?:\\d{2}|\\d{4}))`
+    ).exec(symbol)?.[1];
+    if (symbolExpiry) {
+        return getContractExpiry({ tsym: `${instrument}${symbolExpiry}` });
+    }
+
+    const normalizedFutureSymbol = futureSymbol.toUpperCase().replace(/\s+/g, '');
+    return normalizedFutureSymbol && symbol.startsWith(normalizedFutureSymbol)
+        ? futureExpiry
+        : null;
+}
+
 function optionType(contract: CrudeOptionContract): CrudeOptionType | null {
     const type = String(contract.optt || '').toUpperCase();
     if (type === 'CE' || type === 'C') return 'CE';
@@ -64,14 +87,13 @@ export function selectCrudeOptionContract<T extends CrudeOptionContract>(
     }
 
     const futureMonth = futureExpiry.slice(0, 7);
-    const normalizedFutureSymbol = String(futureSymbol || '').toUpperCase().replace(/\s+/g, '');
+    const normalizedFutureSymbol = String(futureSymbol || '');
     const candidates = contracts
         .filter(contract => {
             const symbol = String(contract.tsym || '').toUpperCase().replace(/\s+/g, '');
             const followingCharacter = symbol.slice(instrument.length, instrument.length + 1);
             const exchange = String(contract.exch || 'MCX').toUpperCase();
-            const expiry = getContractExpiry(contract)
-                || (normalizedFutureSymbol && symbol.startsWith(normalizedFutureSymbol) ? futureExpiry : null);
+            const expiry = getCrudeOptionExpiry(contract, instrument, futureExpiry, normalizedFutureSymbol);
             const strike = Number(contract.strprc);
             return exchange === 'MCX'
                 && symbol.startsWith(instrument)
@@ -83,8 +105,8 @@ export function selectCrudeOptionContract<T extends CrudeOptionContract>(
                 && strike > 0;
         })
         .sort((left, right) => {
-            const leftExpiry = getContractExpiry(left) || '';
-            const rightExpiry = getContractExpiry(right) || '';
+            const leftExpiry = getCrudeOptionExpiry(left, instrument, futureExpiry, normalizedFutureSymbol) || '';
+            const rightExpiry = getCrudeOptionExpiry(right, instrument, futureExpiry, normalizedFutureSymbol) || '';
             if (leftExpiry !== rightExpiry) return leftExpiry.localeCompare(rightExpiry);
             const strikeDifference = Math.abs(Number(left.strprc) - underlyingPrice)
                 - Math.abs(Number(right.strprc) - underlyingPrice);
