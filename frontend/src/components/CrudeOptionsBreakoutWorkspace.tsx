@@ -40,6 +40,7 @@ interface CrudeOptionsTrade {
     trailingActive: boolean;
     entryPrice: number;
     optionPrice: number;
+    exitOrder?: { averagePrice: number } | null;
     requestedQuantity: number;
     openQuantity: number;
     realizedPnl: number;
@@ -491,9 +492,10 @@ export function CrudeOptionsBreakoutWorkspace() {
                             <tr>
                                 <th className="px-4 py-3">Trade date</th>
                                 <th className="px-4 py-3">Option</th>
-                                <th className="px-4 py-3">Underlying side</th>
+                                <th className="px-4 py-3">Option order / crude direction</th>
                                 <th className="px-4 py-3">Status</th>
                                 <th className="px-4 py-3 text-right">Entry premium</th>
+                                <th className="px-4 py-3 text-right">Exit premium</th>
                                 <th className="px-4 py-3 text-right">Exit reason</th>
                                 <th className="px-4 py-3 text-right">P&amp;L</th>
                             </tr>
@@ -505,9 +507,12 @@ export function CrudeOptionsBreakoutWorkspace() {
                                     <tr key={`${row.trade_date}-${item.tradeId}-${tradeIndex}`}>
                                         <td className="px-4 py-3">{row.trade_date}</td>
                                         <td className="px-4 py-3 font-semibold">{item.optionContract?.symbol || '—'}</td>
-                                        <td className="px-4 py-3">{item.optionType || '—'} · {item.direction || '—'}</td>
+                                        <td className="px-4 py-3">BUY {item.optionType || '—'} · {item.direction || '—'} crude</td>
                                         <td className="px-4 py-3">{item.status}</td>
                                         <td className="px-4 py-3 text-right">{formatMoney(item.entryPrice)}</td>
+                                        <td className="px-4 py-3 text-right">
+                                            {formatMoney(item.exitOrder?.averagePrice || item.optionPrice)}
+                                        </td>
                                         <td className="px-4 py-3 text-right">{item.exitReason || '—'}</td>
                                         <td className={`px-4 py-3 text-right font-bold ${(item.realizedPnl || 0) >= 0
                                             ? 'text-emerald-600 dark:text-emerald-400'
@@ -517,7 +522,7 @@ export function CrudeOptionsBreakoutWorkspace() {
                                     </tr>
                                 ));
                             }) : (
-                                <tr><td colSpan={7} className="p-5 text-center text-slate-500">No Crude Options trades yet.</td></tr>
+                                <tr><td colSpan={8} className="p-5 text-center text-slate-500">No Crude Options trades yet.</td></tr>
                             )}
                         </tbody>
                     </table>
