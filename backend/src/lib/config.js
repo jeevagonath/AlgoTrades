@@ -5,5 +5,5 @@ module.exports.API = {
   "websocket": "wss://api.shoonya.com/NorenWSAPI/",
   "eodhost": "https://shoonya.finvasia.com/chartApi/getdata/",
   "debug": false,
-  "timeout": 7000,
+  "timeout": 15000,
 }
