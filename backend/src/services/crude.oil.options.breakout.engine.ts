@@ -8,6 +8,8 @@ import {
     calculateCrudeAtr,
     calculateCrudeLevels,
     calculateCrudeTrailingLevels,
+    extendCrudeTargetAfterAtrStop,
+    CRUDE_ATR_TARGET_EXTENSION_POINTS,
     calculateReferenceCandle,
     calculateReferencePreview,
     CRUDE_BREAKOUT_BUFFER,
@@ -844,13 +846,13 @@ class CrudeOilOptionsBreakoutEngine {
 
             day.breakoutStatus = `${pending.direction === 'BUY' ? 'CALL' : 'PUT'} breakout confirmed by 5-minute candle close`;
             await this.persistDay('READY');
-            await this.enterOption(day, pending.direction, pending.triggerPrice);
+            await this.enterOption(day, pending.direction, confirmation.candle.close);
         } finally {
             this.isConfirmingBreakout = false;
         }
     }
 
-    private async enterOption(day: CrudeOptionsDay, direction: BreakoutDirection, triggerPrice: number): Promise<void> {
+    private async enterOption(day: CrudeOptionsDay, direction: BreakoutDirection, underlyingEntryPrice: number): Promise<void> {
         if (this.isEntering || !day.reference || !day.futureContract || day.activeTrade
             || !isCrudeBreakoutEntryWindowOpen(
                 getIstMinutes(new Date()),
@@ -875,7 +877,7 @@ class CrudeOilOptionsBreakoutEngine {
             const chainResults = await shoonya.getOptionChain(
                 'MCX',
                 String(seedContract.tsym),
-                Math.round(triggerPrice / 50) * 50,
+                Math.round(underlyingEntryPrice / 50) * 50,
                 10
             );
             const contracts = Array.isArray(chainResults) ? chainResults as CrudeOptionContract[] : [];
@@ -888,7 +890,7 @@ class CrudeOilOptionsBreakoutEngine {
                 day.futureContract.expiry,
                 day.tradeDate,
                 optionType,
-                triggerPrice,
+                underlyingEntryPrice,
                 day.futureContract.symbol
             );
             const token = String(selected.token);
@@ -903,7 +905,7 @@ class CrudeOilOptionsBreakoutEngine {
             }
             const levels = calculateCrudeLevels(
                 direction,
-                triggerPrice,
+                underlyingEntryPrice,
                 day.reference,
                 this.state.config.TARGET_MULTIPLIER
             );
@@ -933,14 +935,14 @@ class CrudeOilOptionsBreakoutEngine {
                     lotSize
                 },
                 status: 'ENTERING',
-                triggerPrice,
-                underlyingEntryPrice: triggerPrice,
-                underlyingPrice: triggerPrice,
+                triggerPrice: underlyingEntryPrice,
+                underlyingEntryPrice,
+                underlyingPrice: underlyingEntryPrice,
                 underlyingStopLoss: levels.stopLoss,
                 initialUnderlyingStopLoss: levels.stopLoss,
                 underlyingTarget: levels.target,
-                underlyingHigh: triggerPrice,
-                underlyingLow: triggerPrice,
+                underlyingHigh: underlyingEntryPrice,
+                underlyingLow: underlyingEntryPrice,
                 trailingActive: false,
                 trailingActivatedAt: 0,
                 lastTrailingCandleEpoch: 0,
@@ -994,7 +996,7 @@ class CrudeOilOptionsBreakoutEngine {
             this.subscribeOption(token);
             await this.log(day.tradeDate,
                 'info',
-                `${optionType} breakout at underlying ${triggerPrice}; selected ${trade.optionContract.symbol}, SL ${levels.stopLoss}, target ${levels.target}`);
+                `${optionType} breakout at 5-minute close ${underlyingEntryPrice}; selected ${trade.optionContract.symbol}, SL ${levels.stopLoss}, target ${levels.target}`);
 
             if (trade.mode === 'VIRTUAL') {
                 await this.activateVirtualTrade(day, trade, optionPrice, quantity);
@@ -1332,8 +1334,7 @@ class CrudeOilOptionsBreakoutEngine {
         if (now - this.lastTrailingRefreshAt < TRAILING_REFRESH_INTERVAL_MS
             || trade.status !== 'ACTIVE' || trade.openQuantity <= 0 || !trade.entryTime) return;
         this.lastTrailingRefreshAt = now;
-        if (trade.mode === 'LIVE') {
-            if (trade.trailingActive) return;
+        if (trade.mode === 'LIVE' && !trade.trailingActive) {
             const quote = await shoonya.getMarketableLimitPrice('MCX', trade.futureContract.token, 'S', 0);
             if (!isPositiveNumber(quote.tickSize) || !isPositiveNumber(quote.ltp)) {
                 throw new Error('Shoonya returned an invalid Crude futures quote for breakeven protection');
@@ -1392,6 +1393,10 @@ class CrudeOilOptionsBreakoutEngine {
             trade.underlyingLow = Math.min(trade.underlyingLow, bar.low);
             const atrValue = calculateCrudeAtr(bars, index, TRAILING_ATR_PERIOD);
             const previousTrailingActive = trade.trailingActive;
+            const atrForStop = previousTrailingActive
+                && bar.time + 300_000 > trade.trailingActivatedAt
+                ? atrValue
+                : null;
             const levels = calculateCrudeTrailingLevels(
                 trade.direction,
                 trade.underlyingEntryPrice,
@@ -1400,9 +1405,7 @@ class CrudeOilOptionsBreakoutEngine {
                 trade.underlyingTarget,
                 trade.underlyingHigh,
                 trade.underlyingLow,
-                previousTrailingActive && bar.time + 300_000 > trade.trailingActivatedAt
-                    ? atrValue
-                    : null,
+                atrForStop,
                 trade.trailingActive,
                 TRAILING_BREAKEVEN_OFFSET,
                 TRAILING_ATR_MULTIPLIER
@@ -1417,8 +1420,17 @@ class CrudeOilOptionsBreakoutEngine {
                 : trade.underlyingStopLoss - roundedStop;
             if (favorableMove >= tickSize / 2) {
                 trade.underlyingStopLoss = roundedStop;
+                if (atrForStop !== null && atrForStop > 0) {
+                    trade.underlyingTarget = extendCrudeTargetAfterAtrStop(
+                        trade.direction,
+                        trade.underlyingTarget
+                    );
+                }
+                const reason = atrForStop !== null && atrForStop > 0
+                    ? `2× ATR; target extended ${CRUDE_ATR_TARGET_EXTENSION_POINTS} points to ${trade.underlyingTarget}`
+                    : 'reached +1R';
                 await this.log(day.tradeDate, 'info',
-                    `Crude Options underlying stop trailed to ${roundedStop} (${previousTrailingActive ? '2× ATR' : 'reached +1R'})`);
+                    `Crude Options underlying stop trailed to ${roundedStop} (${reason})`);
             }
             trade.lastTrailingCandleEpoch = bar.time;
         }

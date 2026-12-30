@@ -5,6 +5,7 @@ import {
     calculateCrudeAtr,
     calculateEstimatedRisk,
     calculateCrudeTrailingLevels,
+    extendCrudeTargetAfterAtrStop,
     calculateReferenceCandle,
     calculateReferencePreview,
     getCrudeBreakoutConfirmation,
@@ -107,7 +108,7 @@ test('calculates estimated monetary risk from stop distance and honors square-of
     assert.equal(isSquareOffTime(23 * 60 + 29, '23:30'), false);
 });
 
-test('trails buy and sell stops after one risk unit while keeping the original target fixed', () => {
+test('calculates trailing stops while leaving target adjustment to the engine', () => {
     const buyAtBreakeven = calculateCrudeTrailingLevels(
         'BUY', 7547, 7507, 7507, 7627, 7587, 7507, null, false, 2
     );
@@ -130,6 +131,11 @@ test('trails buy and sell stops after one risk unit while keeping the original t
     assert.deepEqual(calculateCrudeTrailingLevels(
         'SELL', 7169, 7200, sellWithAtr.stopLoss, sellWithAtr.target, 7200, 7135, 12, true, 2
     ), { stopLoss: 7150, target: 7109, trailingActive: true });
+});
+
+test('extends crude targets by ten points in the favorable direction after ATR stop moves', () => {
+    assert.equal(extendCrudeTargetAfterAtrStop('BUY', 7627), 7637);
+    assert.equal(extendCrudeTargetAfterAtrStop('SELL', 7109), 7099);
 });
 
 test('uses only completed five-minute candles for Crude trailing', () => {

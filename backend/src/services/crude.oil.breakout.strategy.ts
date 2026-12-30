@@ -4,6 +4,21 @@ export type CrudeInstrument = 'CRUDEOIL' | 'CRUDEOILM';
 export type BreakoutDirection = 'BUY' | 'SELL';
 export const CRUDE_BREAKOUT_BUFFER = 1;
 export const CRUDE_BREAKOUT_ENTRY_CUTOFF_TIME = '21:00';
+export const CRUDE_ATR_TARGET_EXTENSION_POINTS = 10;
+
+export function extendCrudeTargetAfterAtrStop(
+    direction: BreakoutDirection,
+    target: number,
+    points = CRUDE_ATR_TARGET_EXTENSION_POINTS
+): number {
+    if (!Number.isFinite(target) || target <= 0 || !Number.isFinite(points) || points <= 0) {
+        throw new Error('Crude target and extension must be positive finite prices');
+    }
+
+    const extendedTarget = direction === 'BUY' ? target + points : target - points;
+    if (extendedTarget <= 0) throw new Error('Crude target extension must remain positive');
+    return extendedTarget;
+}
 
 export interface CrudeContract {
     token?: string;

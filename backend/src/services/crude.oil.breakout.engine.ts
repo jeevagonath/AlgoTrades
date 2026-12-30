@@ -10,6 +10,8 @@ import {
     calculateCrudeAtr,
     calculateCrudeTrailingLevels,
     calculateEstimatedRisk,
+    extendCrudeTargetAfterAtrStop,
+    CRUDE_ATR_TARGET_EXTENSION_POINTS,
     CRUDE_BREAKOUT_BUFFER,
     CRUDE_BREAKOUT_ENTRY_CUTOFF_TIME,
     calculateReferenceCandle,
@@ -2430,6 +2432,10 @@ class CrudeOilBreakoutEngine {
             const atrValue = calculateCrudeAtr(bars, index, CRUDE_TRAILING_ATR_PERIOD);
             const atr = atrValue !== null && atrValue > 0 ? atrValue : null;
             const previousTrailingActive = day.trailingActive;
+            const atrForStop = previousTrailingActive
+                && bar.time + 5 * 60_000 > day.trailingActivatedAt
+                ? atr
+                : null;
             const levels = calculateCrudeTrailingLevels(
                 day.direction,
                 day.entryPrice,
@@ -2438,10 +2444,7 @@ class CrudeOilBreakoutEngine {
                 day.target,
                 day.trailingHigh,
                 day.trailingLow,
-                previousTrailingActive
-                    && bar.time + 5 * 60_000 > day.trailingActivatedAt
-                    ? atr
-                    : null,
+                atrForStop,
                 day.trailingActive,
                 CRUDE_TRAILING_BREAKEVEN_OFFSET,
                 CRUDE_TRAILING_ATR_MULTIPLIER
@@ -2457,9 +2460,12 @@ class CrudeOilBreakoutEngine {
                 : day.stopLoss - nextStopLoss;
             if (favorableStopMove >= quote.tickSize / 2) {
                 day.stopLoss = nextStopLoss;
+                if (atrForStop !== null) {
+                    day.target = extendCrudeTargetAfterAtrStop(day.direction, day.target);
+                }
                 if (day.mode === 'LIVE') day.protectiveOrdersNeedUpdate = true;
-                const reason = previousTrailingActive
-                    ? '2× ATR trailing update'
+                const reason = atrForStop !== null
+                    ? `2× ATR trailing update; target extended ${CRUDE_ATR_TARGET_EXTENSION_POINTS} points`
                     : 'Reached +1R; breakeven protection';
                 const update = {
                     at: new Date(bar.time + 5 * 60_000).toISOString(),
