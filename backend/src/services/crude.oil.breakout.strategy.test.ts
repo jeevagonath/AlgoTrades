@@ -7,12 +7,14 @@ import {
     calculateCrudeTrailingLevels,
     calculateReferenceCandle,
     calculateReferencePreview,
+    getCrudeBreakoutConfirmation,
     getCompletedCrudeFiveMinuteCandles,
     canInitiateCrudeTrade,
     classifyCrudeEntryFill,
     getBreakoutDirection,
     getCrudeBreakoutTriggerPrice,
     getContractExpiry,
+    isCrudeBreakoutEntryWindowOpen,
     isSquareOffTime,
     offsetCrudeLimitPrice,
     roundCrudePriceToTick,
@@ -78,6 +80,13 @@ test('uses the exact one-point breakout boundary as the entry trigger despite a 
     assert.equal(getCrudeBreakoutTriggerPrice('SELL', 7572, 7498), 7497);
 });
 
+test('allows crude breakout entries from the configured start until the 21:00 IST cutoff', () => {
+    assert.equal(isCrudeBreakoutEntryWindowOpen(17 * 60 + 59, 18 * 60), false);
+    assert.equal(isCrudeBreakoutEntryWindowOpen(18 * 60, 18 * 60), true);
+    assert.equal(isCrudeBreakoutEntryWindowOpen(20 * 60 + 59, 18 * 60), true);
+    assert.equal(isCrudeBreakoutEntryWindowOpen(21 * 60, 18 * 60), false);
+});
+
 test('uses the 17:00 reference candle boundary for stops in either direction', () => {
     const reference = { high: 7200, low: 7170, range: 30 };
     assert.deepEqual(calculateCrudeLevels('BUY', 7201, reference, 2), {
@@ -130,6 +139,30 @@ test('uses only completed five-minute candles for Crude trailing', () => {
         { time: '21-DEC-2026 17:30:00', inth: '7620', intl: '7590', intc: '7610' },
         { time: '21-DEC-2026 17:35:00', inth: '7630', intl: '7600', intc: '7620' }
     ], '2026-12-21', now).map(candle => candle.high), [7600, 7620]);
+});
+
+test('confirms breakouts only when the crossed five-minute candle closes outside the reference range', () => {
+    const candleStartTime = Date.parse('2026-12-21T12:00:00Z');
+    const now = Date.parse('2026-12-21T12:05:00Z');
+    const candles = [
+        { time: '2026-12-21T17:30:00', inth: '7240', intl: '7200', intc: '7231' }
+    ];
+
+    assert.equal(getCrudeBreakoutConfirmation(
+        candles, '2026-12-21', now, candleStartTime, 'BUY', 7230, 7190
+    )?.confirmed, true);
+    assert.deepEqual(getCrudeBreakoutConfirmation(
+        candles, '2026-12-21', now, candleStartTime, 'BUY', 7230, 7190
+    )?.candle, { time: candleStartTime, high: 7240, low: 7200, close: 7231 });
+    assert.equal(getCrudeBreakoutConfirmation(
+        [{ ...candles[0], intc: '7230' }], '2026-12-21', now, candleStartTime, 'BUY', 7230, 7190
+    )?.confirmed, false);
+    assert.equal(getCrudeBreakoutConfirmation(
+        [{ ...candles[0], intc: '7189' }], '2026-12-21', now, candleStartTime, 'SELL', 7230, 7190
+    )?.confirmed, true);
+    assert.equal(getCrudeBreakoutConfirmation(
+        candles, '2026-12-21', now - 1, candleStartTime, 'BUY', 7230, 7190
+    ), null);
 });
 
 test('calculates the standard Wilder-smoothed Crude ATR from completed five-minute bars', () => {

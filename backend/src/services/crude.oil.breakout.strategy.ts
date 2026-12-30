@@ -3,6 +3,7 @@ import { getDirectionalLimitPrice, roundPriceToTick } from './order.pricing';
 export type CrudeInstrument = 'CRUDEOIL' | 'CRUDEOILM';
 export type BreakoutDirection = 'BUY' | 'SELL';
 export const CRUDE_BREAKOUT_BUFFER = 1;
+export const CRUDE_BREAKOUT_ENTRY_CUTOFF_TIME = '21:00';
 
 export interface CrudeContract {
     token?: string;
@@ -27,6 +28,11 @@ export interface CrudeFiveMinuteCandle {
     high: number;
     low: number;
     close: number;
+}
+
+export interface CrudeBreakoutConfirmation {
+    candle: CrudeFiveMinuteCandle;
+    confirmed: boolean;
 }
 
 const MONTHS: Record<string, number> = {
@@ -199,6 +205,26 @@ export function getCompletedCrudeFiveMinuteCandles(
     return [...values.values()].sort((left, right) => left.time - right.time);
 }
 
+export function getCrudeBreakoutConfirmation(
+    candles: readonly CrudeCandle[],
+    tradeDate: string,
+    now: number,
+    candleStartTime: number,
+    direction: BreakoutDirection,
+    referenceHigh: number,
+    referenceLow: number
+): CrudeBreakoutConfirmation | null {
+    const candle = getCompletedCrudeFiveMinuteCandles(candles, tradeDate, now)
+        .find(value => value.time === candleStartTime);
+    if (!candle) return null;
+    return {
+        candle,
+        confirmed: direction === 'BUY'
+            ? candle.close > referenceHigh
+            : candle.close < referenceLow
+    };
+}
+
 export function calculateCrudeAtr(
     candles: readonly CrudeFiveMinuteCandle[],
     index: number,
@@ -284,6 +310,15 @@ export function getBreakoutDirection(
     if (enterIfAlreadyBeyond && currentPrice >= buyTrigger && previousPrice >= buyTrigger) return 'BUY';
     if (enterIfAlreadyBeyond && currentPrice <= sellTrigger && previousPrice <= sellTrigger) return 'SELL';
     return null;
+}
+
+export function isCrudeBreakoutEntryWindowOpen(nowMinutes: number, entryStartMinutes: number): boolean {
+    const [cutoffHour, cutoffMinute] = CRUDE_BREAKOUT_ENTRY_CUTOFF_TIME.split(':').map(Number);
+    const cutoffMinutes = cutoffHour * 60 + cutoffMinute;
+    return Number.isFinite(nowMinutes)
+        && Number.isFinite(entryStartMinutes)
+        && nowMinutes >= entryStartMinutes
+        && nowMinutes < cutoffMinutes;
 }
 
 export function getCrudeBreakoutTriggerPrice(

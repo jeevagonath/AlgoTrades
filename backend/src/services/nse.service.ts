@@ -348,7 +348,7 @@ class NseService {
             }
 
             try {
-                const response = await this.axiosInstance.get('/api/holiday-master?type=trading', {
+                const response = await this.axiosInstance.get(`/api/holiday-master?type=trading&year=${year}`, {
                     headers: this.ajaxHeaders
                 });
                 if (this.isHtmlResponse(response.data)) {

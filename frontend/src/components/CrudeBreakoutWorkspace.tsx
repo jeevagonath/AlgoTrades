@@ -66,6 +66,14 @@ interface CrudeDay {
     contract: { token: string; symbol: string; expiry: string; lotSize: number } | null;
     reference: { high: number; low: number; range: number } | null;
     referencePreview?: { high: number; low: number; range: number; updatedAt: string } | null;
+    confirmationCandle?: {
+        time: number;
+        direction: 'BUY' | 'SELL';
+        high: number;
+        low: number;
+        close: number;
+        confirmed: boolean;
+    } | null;
     direction: 'BUY' | 'SELL' | null;
     trades?: CrudeTradeRecord[];
     breakoutStatus: string;
@@ -164,6 +172,16 @@ const money = (value: number | undefined) => `₹${(Number(value) || 0).toLocale
     minimumFractionDigits: 2,
     maximumFractionDigits: 2
 })}`;
+
+function formatCandleInterval(startTime: number): string {
+    const formatTime = (time: number) => new Date(time).toLocaleTimeString('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23'
+    });
+    return `${formatTime(startTime)}–${formatTime(startTime + 5 * 60_000)} IST`;
+}
 
 function Metric({ label, value, tone = 'text-foreground' }: { label: string; value: string; tone?: string }) {
     return (
@@ -387,7 +405,7 @@ export function CrudeBreakoutWorkspace() {
                         Crude Futures
                     </h1>
                     <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                        MCX 17:00–18:00 breakout engine. Buy above high +1 or sell below low -1; one trade per direction each date.
+                        MCX breakout engine. Entries run 18:00–21:00 IST; open positions are managed until square-off.
                     </p>
                     <div className="mt-3 flex flex-wrap gap-2">
                         <span className={`rounded-lg px-3 py-1.5 text-xs font-black ${config.MODE === 'VIRTUAL'
@@ -504,6 +522,22 @@ export function CrudeBreakoutWorkspace() {
                     : 'No entry order yet'} />
                 <Metric label="Square-off status" value={day?.exitReason || `${config.SQUARE_OFF_TIME} IST`} />
             </div>
+
+            {day?.confirmationCandle && (
+                <section className="rounded-xl border border-border bg-card p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h2 className="text-sm font-bold text-foreground">5-minute breakout candle</h2>
+                        <span className="text-xs text-muted-foreground">
+                            {formatCandleInterval(day.confirmationCandle.time)} · {day.confirmationCandle.direction} · {day.confirmationCandle.confirmed ? 'Confirmed' : 'Not confirmed'}
+                        </span>
+                    </div>
+                    <div className="mt-3 grid gap-2 sm:grid-cols-3">
+                        <Metric label="Candle high" value={day.confirmationCandle.high.toFixed(2)} />
+                        <Metric label="Candle low" value={day.confirmationCandle.low.toFixed(2)} />
+                        <Metric label="Candle close" value={day.confirmationCandle.close.toFixed(2)} />
+                    </div>
+                </section>
+            )}
 
             <div className="grid gap-6 xl:grid-cols-[minmax(0,1.25fr)_minmax(340px,0.75fr)]">
                 <div className="space-y-6">
@@ -684,7 +718,7 @@ export function CrudeBreakoutWorkspace() {
                         <ConfigInput label="Session close (IST)" type="time" value={config.SESSION_CLOSE_TIME} onChange={value => setText('SESSION_CLOSE_TIME', value)} disabled={configLocked} />
                         <ConfigInput label="Intraday square-off (IST)" type="time" value={config.SQUARE_OFF_TIME} onChange={value => setText('SQUARE_OFF_TIME', value)} disabled={configLocked} />
                         <div className="col-span-2 rounded-lg border border-border bg-background p-3 text-xs text-slate-500">
-                            Reference candle is fixed at 17:00–18:00 IST. Buy triggers at reference high +1; sell triggers at reference low -1. One BUY and one SELL are allowed per day, only after the open trade closes. Default MCX hours and square-off are 09:15–23:30 IST.
+                            Reference candle is fixed at 17:00–18:00 IST. After a reference high +1 or low -1 crossing, the matching 5-minute candle must close beyond the reference range before 21:00 IST. One BUY and one SELL are allowed per day, only after the open trade closes. Open positions remain managed until square-off (default 23:30 IST).
                         </div>
                         <label className="col-span-2 space-y-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
                             Per-date MCX session overrides (JSON)

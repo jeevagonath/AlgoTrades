@@ -11,6 +11,8 @@ import {
     calculateReferenceCandle,
     calculateReferencePreview,
     CRUDE_BREAKOUT_BUFFER,
+    CRUDE_BREAKOUT_ENTRY_CUTOFF_TIME,
+    getCrudeBreakoutConfirmation,
     getCompletedCrudeFiveMinuteCandles,
     getContractExpiry,
     getCrudeBreakoutTriggerPrice,
@@ -18,6 +20,7 @@ import {
     getIstMinutes,
     getBreakoutDirection,
     isSquareOffTime,
+    isCrudeBreakoutEntryWindowOpen,
     selectCrudeContract,
     type BreakoutDirection,
     type CrudeCandle,
@@ -128,6 +131,15 @@ interface CrudeOptionsDay {
     futureContract: FutureLeg | null;
     reference: { high: number; low: number; range: number } | null;
     referencePreview: { high: number; low: number; range: number; updatedAt: string } | null;
+    pendingBreakout: { direction: BreakoutDirection; candleStartTime: number; triggerPrice: number } | null;
+    confirmationCandle: {
+        time: number;
+        direction: BreakoutDirection;
+        high: number;
+        low: number;
+        close: number;
+        confirmed: boolean;
+    } | null;
     currentPrice: number;
     previousPrice: number | null;
     lastPriceAt: string;
@@ -221,6 +233,8 @@ function createEmptyDay(tradeDate: string, instrument: CrudeInstrument): CrudeOp
         futureContract: null,
         reference: null,
         referencePreview: null,
+        pendingBreakout: null,
+        confirmationCandle: null,
         currentPrice: 0,
         previousPrice: null,
         lastPriceAt: '',
@@ -248,6 +262,13 @@ function restoreDay(
         futureContract: data.futureContract || null,
         reference: data.reference || null,
         referencePreview: data.referencePreview || null,
+        pendingBreakout: data.pendingBreakout
+            && (data.pendingBreakout.direction === 'BUY' || data.pendingBreakout.direction === 'SELL')
+            && Number.isFinite(data.pendingBreakout.candleStartTime)
+            && Number.isFinite(data.pendingBreakout.triggerPrice)
+            ? data.pendingBreakout
+            : null,
+        confirmationCandle: data.confirmationCandle || null,
         previousPrice: Number.isFinite(data.previousPrice) ? data.previousPrice : null,
         activeTrade: data.activeTrade || null,
         trades: Array.isArray(data.trades) ? data.trades : []
@@ -274,6 +295,8 @@ class CrudeOilOptionsBreakoutEngine {
     private lastContractAttemptAt = 0;
     private lastReferenceAttemptAt = 0;
     private lastReferencePreviewAt = 0;
+    private lastBreakoutConfirmationAttemptAt = 0;
+    private isConfirmingBreakout = false;
     private lastErrorLogged = '';
     private readonly processingTrades = new Set<string>();
 
@@ -406,6 +429,9 @@ class CrudeOilOptionsBreakoutEngine {
             if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) throw new Error(`${name} must use HH:MM format`);
         }
         if (config.ENTRY_START_TIME < '18:00') throw new Error('ENTRY_START_TIME cannot precede the 18:00 reference candle close');
+        if (config.ENTRY_START_TIME >= CRUDE_BREAKOUT_ENTRY_CUTOFF_TIME) {
+            throw new Error(`ENTRY_START_TIME must be before ${CRUDE_BREAKOUT_ENTRY_CUTOFF_TIME} IST`);
+        }
         if (timeToMinutes(config.SESSION_OPEN_TIME) >= 17 * 60
             || timeToMinutes(config.SESSION_CLOSE_TIME) < timeToMinutes(config.SQUARE_OFF_TIME)
             || timeToMinutes(config.SQUARE_OFF_TIME) < timeToMinutes(config.ENTRY_START_TIME)) {
@@ -516,8 +542,19 @@ class CrudeOilOptionsBreakoutEngine {
                 return;
             }
             if (isSquareOffTime(nowMinutes, session.squareOffTime)) {
+                day.pendingBreakout = null;
                 day.status = day.tradeInitiated ? 'COMPLETE' : 'NO_TRADE';
                 day.breakoutStatus = 'Square-off reached; no further entry is available';
+                this.state.status = day.status;
+                await this.persistDay(day.status);
+                return;
+            }
+            if (nowMinutes >= timeToMinutes(CRUDE_BREAKOUT_ENTRY_CUTOFF_TIME)) {
+                day.pendingBreakout = null;
+                day.status = day.tradeInitiated ? 'COMPLETE' : 'NO_TRADE';
+                day.breakoutStatus = day.tradeInitiated
+                    ? 'Entry cutoff 21:00 IST; open positions remain managed until square-off'
+                    : 'No confirmed breakout before the 21:00 IST entry cutoff';
                 this.state.status = day.status;
                 await this.persistDay(day.status);
                 return;
@@ -529,6 +566,7 @@ class CrudeOilOptionsBreakoutEngine {
                 throw new Error(`Fresh Shoonya crude futures quote unavailable for ${day.futureContract!.symbol}`);
             }
             this.updateUnderlyingPrice(day, price, 'REST');
+            await this.confirmPendingBreakout(day);
         } catch (error) {
             const message = getErrorMessage(error);
             this.state.lastError = message;
@@ -705,7 +743,10 @@ class CrudeOilOptionsBreakoutEngine {
                 void this.requestExit(trade).catch(error => this.handleError('Underlying-triggered option exit failed', error));
             }
         } else if (this.state.enabled && day.reference && day.status === 'READY'
-            && nowMinutes >= timeToMinutes(this.state.config.ENTRY_START_TIME)
+            && isCrudeBreakoutEntryWindowOpen(
+                nowMinutes,
+                timeToMinutes(this.state.config.ENTRY_START_TIME)
+            )
             && !isSquareOffTime(
                 nowMinutes,
                 this.getSession(day.tradeDate).squareOffTime || this.state.config.SQUARE_OFF_TIME
@@ -715,22 +756,26 @@ class CrudeOilOptionsBreakoutEngine {
                 price,
                 day.reference.high,
                 day.reference.low,
-                CRUDE_BREAKOUT_BUFFER,
-                true
+                CRUDE_BREAKOUT_BUFFER
             );
             if (direction) {
                 const sideUsed = direction === 'BUY' ? day.callTradeInitiated : day.putTradeInitiated;
-                if (!sideUsed) {
+                if (!sideUsed && !day.pendingBreakout && !this.isConfirmingBreakout) {
                     const triggerPrice = getCrudeBreakoutTriggerPrice(
                         direction,
                         day.reference.high,
                         day.reference.low,
                         CRUDE_BREAKOUT_BUFFER
                     );
-                    day.breakoutStatus = `${direction === 'BUY' ? 'CALL' : 'PUT'} breakout detected at ${triggerPrice}`;
-                    void this.enterOption(day, direction, triggerPrice)
-                        .catch(error => this.handleError('Crude Options entry failed', error));
-                } else {
+                    day.pendingBreakout = {
+                        direction,
+                        candleStartTime: Math.floor(Date.now() / 300_000) * 300_000,
+                        triggerPrice
+                    };
+                    day.breakoutStatus = `${direction === 'BUY' ? 'CALL' : 'PUT'} breakout crossed; waiting for the 5-minute candle to close`;
+                    void this.persistDay('READY')
+                        .catch(error => this.handleError('Could not persist pending Crude Options breakout', error));
+                } else if (sideUsed && !day.pendingBreakout) {
                     day.breakoutStatus = `${direction === 'BUY' ? 'CALL' : 'PUT'} direction already used today`;
                 }
             }
@@ -745,8 +790,72 @@ class CrudeOilOptionsBreakoutEngine {
         this.emitState();
     }
 
+    private async confirmPendingBreakout(day: CrudeOptionsDay): Promise<void> {
+        const pending = day.pendingBreakout;
+        const now = Date.now();
+        if (!pending || !day.futureContract || !day.reference || day.status !== 'READY'
+            || day.activeTrade || now < pending.candleStartTime + 300_000
+            || getIstMinutes(new Date(now)) >= timeToMinutes(CRUDE_BREAKOUT_ENTRY_CUTOFF_TIME)
+            || this.isConfirmingBreakout
+            || now - this.lastBreakoutConfirmationAttemptAt < ENGINE_INTERVAL_MS) {
+            return;
+        }
+
+        this.isConfirmingBreakout = true;
+        this.lastBreakoutConfirmationAttemptAt = now;
+        try {
+            const candles = await shoonya.getTimePriceSeries(
+                'MCX',
+                day.futureContract.token,
+                String(Math.floor(pending.candleStartTime / 1000)),
+                String(Math.floor(now / 1000)),
+                '5'
+            ) as CrudeCandle[];
+            const confirmation = getCrudeBreakoutConfirmation(
+                candles,
+                day.tradeDate,
+                now,
+                pending.candleStartTime,
+                pending.direction,
+                day.reference.high,
+                day.reference.low
+            );
+            if (!confirmation) return;
+
+            day.confirmationCandle = {
+                ...confirmation.candle,
+                direction: pending.direction,
+                confirmed: confirmation.confirmed
+            };
+            day.pendingBreakout = null;
+            if (!confirmation.confirmed) {
+                day.breakoutStatus = `${pending.direction} breakout failed 5-minute close confirmation; waiting for a fresh cross`;
+                await this.persistDay('READY');
+                this.emitState();
+                return;
+            }
+
+            if (getIstMinutes(new Date()) >= timeToMinutes(CRUDE_BREAKOUT_ENTRY_CUTOFF_TIME)) {
+                day.breakoutStatus = 'Breakout confirmed after the 21:00 IST entry cutoff; no entry was made';
+                await this.persistDay('READY');
+                this.emitState();
+                return;
+            }
+
+            day.breakoutStatus = `${pending.direction === 'BUY' ? 'CALL' : 'PUT'} breakout confirmed by 5-minute candle close`;
+            await this.persistDay('READY');
+            await this.enterOption(day, pending.direction, pending.triggerPrice);
+        } finally {
+            this.isConfirmingBreakout = false;
+        }
+    }
+
     private async enterOption(day: CrudeOptionsDay, direction: BreakoutDirection, triggerPrice: number): Promise<void> {
-        if (this.isEntering || !day.reference || !day.futureContract || day.activeTrade) return;
+        if (this.isEntering || !day.reference || !day.futureContract || day.activeTrade
+            || !isCrudeBreakoutEntryWindowOpen(
+                getIstMinutes(new Date()),
+                timeToMinutes(this.state.config.ENTRY_START_TIME)
+            )) return;
         this.isEntering = true;
         let claimSucceeded = false;
         let trade: CrudeOptionsTrade | null = null;
@@ -798,6 +907,14 @@ class CrudeOilOptionsBreakoutEngine {
                 day.reference,
                 this.state.config.TARGET_MULTIPLIER
             );
+            if (!isCrudeBreakoutEntryWindowOpen(
+                getIstMinutes(new Date()),
+                timeToMinutes(this.state.config.ENTRY_START_TIME)
+            )) {
+                day.breakoutStatus = 'Entry cutoff passed before the option order could be submitted';
+                await this.persistDay(day.status);
+                return;
+            }
             const tradeId = `${day.tradeDate}-${optionType}-${randomUUID().slice(0, 8)}`;
             const quantity = lotSize * this.state.config.LOTS;
             trade = {
@@ -937,6 +1054,12 @@ class CrudeOilOptionsBreakoutEngine {
         }
         trade.entryOrder.price = quote.price;
         trade.optionPrice = quote.ltp;
+        if (!isCrudeBreakoutEntryWindowOpen(
+            getIstMinutes(new Date()),
+            timeToMinutes(this.state.config.ENTRY_START_TIME)
+        )) {
+            throw new Error('Crude Options entry cutoff passed before the broker order could be submitted');
+        }
         await this.persistDay('ENTERING');
         await this.submitOrder(trade, trade.entryOrder, 'B');
     }

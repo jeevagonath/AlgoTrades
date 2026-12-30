@@ -61,6 +61,14 @@ interface CrudeOptionsDay {
     futureContract: { symbol: string; expiry: string } | null;
     reference: { high: number; low: number; range: number } | null;
     referencePreview: { high: number; low: number; range: number; updatedAt: string } | null;
+    confirmationCandle: {
+        time: number;
+        direction: 'BUY' | 'SELL';
+        high: number;
+        low: number;
+        close: number;
+        confirmed: boolean;
+    } | null;
     currentPrice: number;
     lastPriceAt: string;
     activeTrade: CrudeOptionsTrade | null;
@@ -105,6 +113,16 @@ const formatMoney = (value: number) => `₹${(Number(value) || 0).toLocaleString
     minimumFractionDigits: 2,
     maximumFractionDigits: 2
 })}`;
+
+function formatCandleInterval(startTime: number): string {
+    const formatTime = (time: number) => new Date(time).toLocaleTimeString('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23'
+    });
+    return `${formatTime(startTime)}–${formatTime(startTime + 5 * 60_000)} IST`;
+}
 
 function ConfigInput({
     label,
@@ -286,7 +304,7 @@ export function CrudeOptionsBreakoutWorkspace() {
                 <div>
                     <h1 className="text-2xl font-black tracking-tight text-foreground">Crude Options</h1>
                     <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                        MCX crude futures 17:00–18:00 breakout: buy ATM CE above the high or ATM PE below the low.
+                        Entry window 18:00–21:00 IST; open positions are managed until the configured square-off time.
                     </p>
                     <div className="mt-3 flex flex-wrap gap-2">
                         <span className={`rounded-lg px-3 py-1.5 text-xs font-black ${config.MODE === 'VIRTUAL'
@@ -348,6 +366,22 @@ export function CrudeOptionsBreakoutWorkspace() {
                     ? `${trade.optionContract.symbol} · ${trade.openQuantity} open`
                     : 'No open option'} />
             </div>
+
+            {day?.confirmationCandle && (
+                <section className="rounded-xl border border-border bg-card p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h2 className="text-sm font-bold text-foreground">5-minute breakout candle</h2>
+                        <span className="text-xs text-muted-foreground">
+                            {formatCandleInterval(day.confirmationCandle.time)} · {day.confirmationCandle.direction} · {day.confirmationCandle.confirmed ? 'Confirmed' : 'Not confirmed'}
+                        </span>
+                    </div>
+                    <div className="mt-3 grid gap-2 sm:grid-cols-3">
+                        <Metric label="Candle high" value={formatMoney(day.confirmationCandle.high)} />
+                        <Metric label="Candle low" value={formatMoney(day.confirmationCandle.low)} />
+                        <Metric label="Candle close" value={formatMoney(day.confirmationCandle.close)} />
+                    </div>
+                </section>
+            )}
 
             {trade && (
                 <section className="rounded-xl border border-border bg-card p-4 shadow-sm">
@@ -433,7 +467,7 @@ export function CrudeOptionsBreakoutWorkspace() {
                         <ConfigInput label="Session close (IST)" type="time" value={config.SESSION_CLOSE_TIME} onChange={value => setTime('SESSION_CLOSE_TIME', value)} disabled={configLocked} />
                         <ConfigInput label="Intraday square-off (IST)" type="time" value={config.SQUARE_OFF_TIME} onChange={value => setTime('SQUARE_OFF_TIME', value)} disabled={configLocked} />
                         <div className="sm:col-span-2 rounded-lg border border-border bg-background p-3 text-xs leading-5 text-slate-500">
-                            Reference: 17:00–18:00 IST. Underlying price at reference high +1 buys the active-month ATM CE; price at reference low -1 buys the active-month ATM PE. Strike selection uses the underlying breakout price. One of each direction is allowed per MCX day, after the previous trade closes. Virtual mode uses +1R breakeven and 2× ATR trailing; live mode uses +1R breakeven, matching Crude Futures.
+                            Reference: 17:00–18:00 IST. Entry signals are accepted from 18:00 until 21:00 IST after a completed 5-minute close. A high breakout buys the active-month ATM CE; a low breakout buys the ATM PE. Open positions continue to be managed until the configured square-off time (default 23:30 IST). Virtual mode uses +1R breakeven and 2× ATR trailing; live mode uses +1R breakeven, matching Crude Futures.
                         </div>
                         <label className="space-y-1 text-xs font-semibold text-slate-600 dark:text-slate-300 sm:col-span-2">
                             MCX session overrides (JSON)
