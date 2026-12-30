@@ -293,7 +293,9 @@ export function CrudeOptionsBreakoutWorkspace() {
         configDirty.current = true;
         setConfig(current => ({ ...current, [key]: value }));
     };
-    const pnl = trade ? trade.realizedPnl + trade.unrealizedPnl : 0;
+    const pnlTrades = day?.trades?.length ? day.trades : trade ? [trade] : [];
+    const pnl = pnlTrades.reduce((total, item) =>
+        total + (Number(item.realizedPnl) || 0) + (Number(item.unrealizedPnl) || 0), 0);
     const pnlTone = pnl >= 0
         ? 'text-emerald-600 dark:text-emerald-400'
         : 'text-rose-600 dark:text-rose-400';
@@ -361,7 +363,7 @@ export function CrudeOptionsBreakoutWorkspace() {
                 <Metric label={`Reference range${day?.referencePreview && !day.reference ? ' · forming' : ''}`} value={displayedReference
                     ? `${formatMoney(displayedReference.range)} points`
                     : '—'} />
-                <Metric label="Portfolio P&L" value={formatMoney(pnl)} tone={pnlTone} />
+                <Metric label="Today's Portfolio P&L" value={formatMoney(pnl)} tone={pnlTone} />
                 <Metric label="Active option" value={trade
                     ? `${trade.optionContract.symbol} · ${trade.openQuantity} open`
                     : 'No open option'} />

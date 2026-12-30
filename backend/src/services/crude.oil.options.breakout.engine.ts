@@ -254,6 +254,14 @@ function restoreDay(
     callTradeInitiated: boolean,
     putTradeInitiated: boolean
 ): CrudeOptionsDay {
+    const activeTrade = data.activeTrade || null;
+    const trades = Array.isArray(data.trades) ? [...data.trades] : [];
+    if (activeTrade) {
+        const activeTradeIndex = trades.findIndex(trade => trade.tradeId === activeTrade.tradeId);
+        if (activeTradeIndex >= 0) trades[activeTradeIndex] = activeTrade;
+        else trades.push(activeTrade);
+    }
+
     return {
         ...data,
         tradeDate,
@@ -272,8 +280,8 @@ function restoreDay(
             : null,
         confirmationCandle: data.confirmationCandle || null,
         previousPrice: Number.isFinite(data.previousPrice) ? data.previousPrice : null,
-        activeTrade: data.activeTrade || null,
-        trades: Array.isArray(data.trades) ? data.trades : []
+        activeTrade,
+        trades
     };
 }
 
