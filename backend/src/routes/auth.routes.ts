@@ -147,9 +147,18 @@ export async function authRoutes(app: FastifyInstance) {
     app.get('/user', async (request, reply) => {
         try {
             const res = await shoonya.getUserDetails();
-            return { status: 'success', data: res };
+            return {
+                status: 'success',
+                data: res,
+                requestSent: shoonya.getUserDetailsRequestPreview()
+            };
         } catch (err) {
-            return reply.status(500).send({ status: 'error', message: 'Failed to fetch user details', detail: err });
+            return reply.status(500).send({
+                status: 'error',
+                message: 'Failed to fetch user details',
+                detail: err,
+                requestSent: shoonya.getUserDetailsRequestPreview()
+            });
         }
     });
 

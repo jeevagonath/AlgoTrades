@@ -90,11 +90,7 @@ class ShoonyaService {
                             susertoken: res.susertoken,
                             actid: res.actid
                         });
-                        console.log('[Shoonya] login token used:', {
-                            susertoken: res.susertoken,
-                            access_token: res.access_token,
-                            usedToken: res.susertoken || res.access_token || null
-                        });
+                        console.log('[Shoonya] Login token established.');
                         try {
                             await this.startWebSocket();
                         } catch (e) {
@@ -173,11 +169,7 @@ class ShoonyaService {
                         } catch (e) {
                             console.warn('[Shoonya] startWebSocket after loginWithCode failed:', e);
                         }
-                        console.log('[Shoonya] loginWithCode token used:', {
-                            susertoken: res.access_token,
-                            access_token: res.access_token,
-                            usedToken: res.access_token
-                        });
+                        console.log('[Shoonya] OAuth session token established.');
                         resolve(sessionData);
                     } else {
                         reject(res);
@@ -841,6 +833,20 @@ class ShoonyaService {
                 })
                 .catch(reject);
         });
+    }
+
+    getUserDetailsRequestPreview() {
+        const requestData: Record<string, string> = {
+            uid: this.api.__username
+        };
+        if (this.api.__accountid) requestData.actid = this.api.__accountid;
+
+        return {
+            url: `${API.loginEndpoint || API.endpoint}/UserDetails`,
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: `jData=${JSON.stringify(requestData)}&jKey=[REDACTED]`
+        };
     }
 
     async getClientDetails() {

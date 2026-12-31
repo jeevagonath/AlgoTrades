@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Send, Copy, Trash2, AlertCircle, User } from 'lucide-react';
+import { Send, Copy, Trash2, AlertCircle, User, Eye, EyeOff } from 'lucide-react';
 import axios from 'axios';
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'https://algotradesservice.onrender.com/api')
@@ -7,19 +7,47 @@ const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'https://algotradesse
 const API_PROXY_URL = `${API_BASE_URL}/proxy`;
 const USER_DETAILS_URL = `${API_BASE_URL}/auth/user`;
 
-const APITester = () => {
+interface APITesterProps {
+    sessionToken: string;
+}
+
+function withVisibleJKey(value: unknown, sessionToken: string, reveal: boolean): unknown {
+    if (Array.isArray(value)) {
+        return value.map(item => withVisibleJKey(item, sessionToken, reveal));
+    }
+    if (typeof value === 'string') {
+        return reveal && sessionToken
+            ? value.replace(/(&jKey=)\[REDACTED\]/, (_match, prefix: string) => `${prefix}${sessionToken}`)
+            : value;
+    }
+    if (!value || typeof value !== 'object') return value;
+
+    return Object.fromEntries(Object.entries(value).map(([key, child]) => [
+        key,
+        key.toLowerCase() === 'jkey' && child === '[REDACTED]' && reveal && sessionToken
+            ? sessionToken
+            : withVisibleJKey(child, sessionToken, reveal)
+    ]));
+}
+
+const APITester = ({ sessionToken }: APITesterProps) => {
     const [apiUrl, setApiUrl] = useState('');
     const [requestBody, setRequestBody] = useState('');
     const [response, setResponse] = useState('');
-    const [requestPreview, setRequestPreview] = useState('');
+    const [requestPreviewData, setRequestPreviewData] = useState<unknown>(null);
+    const [showJKey, setShowJKey] = useState(false);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
+    const requestPreview = requestPreviewData
+        ? JSON.stringify(withVisibleJKey(requestPreviewData, sessionToken, showJKey), null, 2)
+        : '';
 
     const handleSendRequest = async () => {
         setLoading(true);
         setError('');
         setResponse('');
-        setRequestPreview('');
+        setRequestPreviewData(null);
+        setShowJKey(false);
 
         try {
             let parsedRequest: Record<string, unknown>;
@@ -46,23 +74,23 @@ const APITester = () => {
                 requestBody: proxyRequest,
                 note: 'The backend proxy adds uid when missing and injects jKey from the active session'
             };
-            setRequestPreview(JSON.stringify(requestPreviewData, null, 2));
+            setRequestPreviewData(requestPreviewData);
 
             const result = await axios.post(API_PROXY_URL, proxyRequest);
 
             // Update request preview with actual request sent by backend
             if (result.data.requestSent) {
-                setRequestPreview(JSON.stringify(result.data.requestSent, null, 2));
+                setRequestPreviewData(result.data.requestSent);
             }
 
             // Display response
             setResponse(JSON.stringify(result.data.data || result.data, null, 2));
-        } catch (err: any) {
+        } catch (err: unknown) {
             // Enhanced error handling
             let errorMessage = 'Request failed';
-            let errorDetails: any = {};
+            let errorDetails: Record<string, unknown> = {};
 
-            if (err.code === 'ERR_NETWORK') {
+            if (axios.isAxiosError(err) && err.code === 'ERR_NETWORK') {
                 errorMessage = 'Network Error: Unable to reach backend server';
                 errorDetails = {
                     code: err.code,
@@ -73,7 +101,10 @@ const APITester = () => {
                         'Network connectivity issue'
                     ]
                 };
-            } else if (err.response) {
+            } else if (axios.isAxiosError(err) && err.response) {
+                if (err.response.data?.requestSent) {
+                    setRequestPreviewData(err.response.data.requestSent);
+                }
                 const responseMessage = err.response.data?.message;
                 errorMessage = responseMessage || `HTTP ${err.response.status}: ${err.response.statusText}`;
                 errorDetails = {
@@ -81,15 +112,15 @@ const APITester = () => {
                     statusText: err.response.statusText,
                     data: err.response.data
                 };
-            } else if (err.request) {
+            } else if (axios.isAxiosError(err) && err.request) {
                 errorMessage = 'No response received from server';
                 errorDetails = {
                     message: 'Request was sent but no response received',
                     timeout: err.code === 'ECONNABORTED'
                 };
             } else {
-                errorMessage = err.message || 'Unknown error';
-                errorDetails = { error: err.toString() };
+                errorMessage = err instanceof Error ? err.message : 'Unknown error';
+                errorDetails = { error: String(err) };
             }
 
             setError(errorMessage);
@@ -107,7 +138,8 @@ const APITester = () => {
         setApiUrl('');
         setRequestBody('');
         setResponse('');
-        setRequestPreview('');
+        setRequestPreviewData(null);
+        setShowJKey(false);
         setError('');
     };
 
@@ -115,7 +147,8 @@ const APITester = () => {
         setLoading(true);
         setError('');
         setResponse('');
-        setRequestPreview('');
+        setRequestPreviewData(null);
+        setShowJKey(false);
 
         try {
             // Show what we're requesting
@@ -124,26 +157,33 @@ const APITester = () => {
                 method: 'GET',
                 description: 'Fetching user details from backend (calls Shoonya getUserDetails)'
             };
-            setRequestPreview(JSON.stringify(requestInfo, null, 2));
+            setRequestPreviewData(requestInfo);
 
             // Call backend to get user details
             const result = await axios.get(USER_DETAILS_URL);
 
+            if (result.data.requestSent) {
+                setRequestPreviewData(result.data.requestSent);
+            }
+
             // Display response
             setResponse(JSON.stringify(result.data, null, 2));
-        } catch (err: any) {
+        } catch (err: unknown) {
             let errorMessage = 'Failed to fetch user details';
-            let errorDetails: any = {};
+            let errorDetails: Record<string, unknown> = {};
 
-            if (err.response) {
+            if (axios.isAxiosError(err) && err.response) {
+                if (err.response.data?.requestSent) {
+                    setRequestPreviewData(err.response.data.requestSent);
+                }
                 errorMessage = `HTTP ${err.response.status}: ${err.response.statusText}`;
                 errorDetails = {
                     status: err.response.status,
                     data: err.response.data
                 };
             } else {
-                errorMessage = err.message || 'Unknown error';
-                errorDetails = { error: err.toString() };
+                errorMessage = err instanceof Error ? err.message : 'Unknown error';
+                errorDetails = { error: String(err) };
             }
 
             setError(errorMessage);
@@ -243,16 +283,33 @@ const APITester = () => {
                             <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
                                 <div className="flex items-center justify-between mb-3">
                                     <label className="block text-xs font-bold text-slate-400 uppercase tracking-widest">
-                                        📤 Request Sent
+                                        📤 Shoonya Request Sent
                                     </label>
-                                    <button
-                                        onClick={() => navigator.clipboard.writeText(requestPreview)}
-                                        className="flex items-center gap-1 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition-colors"
-                                    >
-                                        <Copy size={14} />
-                                        Copy
-                                    </button>
+                                    <div className="flex gap-2">
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowJKey(value => !value)}
+                                            disabled={!sessionToken}
+                                            title={sessionToken ? 'Revealing the session key is sensitive' : 'Log in again to reveal the in-memory session key'}
+                                            className="flex items-center gap-1 px-3 py-1.5 bg-amber-50 hover:bg-amber-100 disabled:opacity-50 text-amber-800 rounded-lg text-xs font-semibold transition-colors"
+                                        >
+                                            {showJKey ? <EyeOff size={14} /> : <Eye size={14} />}
+                                            {showJKey ? 'Hide jKey' : 'Reveal jKey'}
+                                        </button>
+                                        <button
+                                            onClick={() => navigator.clipboard.writeText(requestPreview)}
+                                            className="flex items-center gap-1 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition-colors"
+                                        >
+                                            <Copy size={14} />
+                                            Copy
+                                        </button>
+                                    </div>
                                 </div>
+                                {showJKey && (
+                                    <p className="mb-2 text-xs font-semibold text-amber-700">
+                                        The Shoonya session key is visible in this preview and clipboard. Don’t share screenshots or copied requests.
+                                    </p>
+                                )}
                                 <div className="bg-slate-900 rounded-xl p-4 max-h-[300px] overflow-auto">
                                     <pre className="text-xs text-cyan-400 font-mono whitespace-pre-wrap">
                                         {requestPreview}

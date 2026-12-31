@@ -44,6 +44,12 @@ export async function proxyRoutes(app: FastifyInstance) {
     // Generic proxy endpoint for API testing
     app.post('/api/proxy', async (request, reply) => {
         const { url, data } = request.body as { url: string; data: any };
+        let requestLog: {
+            url: string;
+            method: string;
+            headers: Record<string, string>;
+            payload: { jData: unknown; jKey: string };
+        } | undefined;
 
         try {
             // Get user token from session
@@ -68,12 +74,10 @@ export async function proxyRoutes(app: FastifyInstance) {
             }
 
             // Prepare payload with jKey
-            const payload = new URLSearchParams();
-            payload.append('jData', JSON.stringify(data));
-            payload.append('jKey', usertoken);
+            const payload = `jData=${JSON.stringify(data)}&jKey=${usertoken}`;
 
             // Log the request being sent
-            const requestLog = {
+            requestLog = {
                 url: url,
                 method: 'POST',
                 headers: {
@@ -81,13 +85,13 @@ export async function proxyRoutes(app: FastifyInstance) {
                 },
                 payload: {
                     jData: redactSensitiveData(data),
-                    jKey: usertoken
+                    jKey: '[REDACTED]'
                 }
             };
             console.log('[Proxy] Sending request to Shoonya:', JSON.stringify(requestLog, null, 2));
 
             // Forward request to Shoonya API
-            const response = await axios.post(url, payload.toString(), {
+            const response = await axios.post(url, payload, {
                 headers: {
                     'Content-Type': 'application/x-www-form-urlencoded',
                 },
@@ -134,7 +138,8 @@ export async function proxyRoutes(app: FastifyInstance) {
                     details: {
                         url: url,
                         requestData: redactSensitiveData(data)
-                    }
+                    },
+                    requestSent: requestLog
                 };
 
                 const status = Number.isInteger(upstreamStatus) && upstreamStatus >= 400 && upstreamStatus <= 599
@@ -149,7 +154,8 @@ export async function proxyRoutes(app: FastifyInstance) {
                 details: {
                     url: url,
                     requestData: redactSensitiveData(data)
-                }
+                },
+                requestSent: requestLog
             });
         }
     });

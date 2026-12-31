@@ -11,6 +11,7 @@ function App() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [loading, setLoading] = useState(true);
   const [showAPITester, setShowAPITester] = useState(false);
+  const [shoonyaSessionToken, setShoonyaSessionToken] = useState('');
 
   const [showApiDocs, setShowApiDocs] = useState(false);
 
@@ -31,7 +32,8 @@ function App() {
     checkSession();
   }, []);
 
-  const handleLogin = (data: any) => {
+  const handleLogin = (data: { susertoken?: string; access_token?: string } | null) => {
+    setShoonyaSessionToken(data?.susertoken || data?.access_token || '');
     setIsAuthenticated(true);
   };
 
@@ -45,6 +47,7 @@ function App() {
       localStorage.clear();
       sessionStorage.clear();
       setIsAuthenticated(false);
+      setShoonyaSessionToken('');
       setShowAPITester(false);
       setShowApiDocs(false);
     }
@@ -88,7 +91,7 @@ function App() {
             ← Back to Dashboard
           </button>
         </div>
-        <APITester />
+        <APITester sessionToken={shoonyaSessionToken} />
       </div>
     );
   }
