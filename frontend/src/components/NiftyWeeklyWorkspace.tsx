@@ -3,6 +3,7 @@ import axios from 'axios';
 import { AlertTriangle, BarChart3, Play, Power, Save, Shield, Square, X } from 'lucide-react';
 import { niftyWeeklyApi } from '@/services/api.service';
 import { socketService } from '@/services/socket.service';
+import { NiftyFuturesPayoffChart } from '@/components/NiftyFuturesPayoffChart';
 
 interface NiftyWeeklyConfig {
     MODE: 'VIRTUAL' | 'LIVE';
@@ -20,7 +21,7 @@ interface NiftyWeeklyConfig {
 
 interface NiftyLeg {
     token: string;
-    role: string;
+    role: 'MONTHLY_FUTURES' | 'ATM_PE' | 'ADDITIONAL_PE';
     symbol: string;
     expiry: string;
     strike: number | null;
@@ -173,6 +174,7 @@ export function NiftyWeeklyWorkspace() {
     const [marginError, setMarginError] = useState('');
     const activeRun = engine?.activeRun || null;
     const activeMode = engine?.activeRun?.mode || engine?.config.MODE || 'VIRTUAL';
+    const futuresPosition = activeRun?.positions.find(position => position.role === 'MONTHLY_FUTURES');
 
     const refresh = useCallback(async () => {
         try {
@@ -555,6 +557,13 @@ export function NiftyWeeklyWorkspace() {
                                         </tbody>
                                     </table>
                                 </div>
+                                {futuresPosition && (
+                                    <NiftyFuturesPayoffChart
+                                        position={futuresPosition}
+                                        entryDate={activeRun.entryDate}
+                                        createdAt={activeRun.createdAt}
+                                    />
+                                )}
                             </>
                         ) : (
                             <p className="p-5 text-sm text-slate-500 dark:text-slate-400">
