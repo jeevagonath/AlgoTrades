@@ -22,7 +22,9 @@ assert.equal(parseNiftyOptionSymbol('NIFTY05XYZ27P25100'), null);
 const masterRow = { tsym: 'NIFTY05JAN27P25100', token: '123' };
 assert.equal(getContractExpiry(masterRow), '2027-01-05');
 assert.equal(getContractOptionType(masterRow), 'PE');
+assert.equal(getContractOptionType({ ...masterRow, optt: 'CE' }), null);
 assert.equal(getContractStrike(masterRow), 25_100);
+assert.equal(getContractStrike({ ...masterRow, strprc: '24500' }), 0);
 assert.equal(contractMatchesExpiry(masterRow, '2027-01-05'), true);
 assert.equal(getContractExpiry({ ...masterRow, exd: '05-JAN-2027' }), '2027-01-05');
 

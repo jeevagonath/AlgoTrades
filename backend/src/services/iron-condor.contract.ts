@@ -51,14 +51,21 @@ export function getContractExpiry(contract: IronCondorContract): string | null {
 }
 
 export function getContractOptionType(contract: IronCondorContract): 'CE' | 'PE' | null {
-    if (contract.optt === 'CE' || contract.optt === 'PE') return contract.optt;
-    return contract.tsym ? parseNiftyOptionSymbol(contract.tsym)?.type || null : null;
+    const symbolType = contract.tsym ? parseNiftyOptionSymbol(contract.tsym)?.type : null;
+    if (contract.optt === 'CE' || contract.optt === 'PE') {
+        if (symbolType && contract.optt !== symbolType) return null;
+        return contract.optt;
+    }
+    return symbolType || null;
 }
 
 export function getContractStrike(contract: IronCondorContract): number {
     const strike = Number(contract.strprc);
-    if (Number.isFinite(strike) && strike > 0) return strike;
-    return contract.tsym ? parseNiftyOptionSymbol(contract.tsym)?.strike || 0 : 0;
+    const symbolStrike = contract.tsym ? parseNiftyOptionSymbol(contract.tsym)?.strike : null;
+    const hasValidStrike = Number.isFinite(strike) && strike > 0;
+    if (symbolStrike && hasValidStrike && strike !== symbolStrike) return 0;
+    if (hasValidStrike) return strike;
+    return symbolStrike || 0;
 }
 
 export function contractMatchesExpiry(contract: IronCondorContract, expiry: string): boolean {
