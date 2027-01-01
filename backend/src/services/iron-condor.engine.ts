@@ -1,8 +1,14 @@
 import { timingSafeEqual } from 'node:crypto';
 import { db } from './supabase.service';
 import { shoonya } from './shoonya.service';
-import { nseService } from './nse.service';
 import { socketService } from './socket.service';
+import {
+    contractMatchesExpiry,
+    getContractExpiry,
+    getContractOptionType,
+    getContractStrike,
+    type IronCondorContract
+} from './iron-condor.contract';
 import {
     closeIronCondorLivePosition,
     executeIronCondorLiveEntry,
@@ -32,23 +38,6 @@ import {
 import { calculateEntryDate, formatNseDate, parseNseDate, toDateKey } from './nifty.weekly.strategy';
 
 type ExecutionMode = 'PAPER' | 'LIVE';
-
-interface IronCondorContract {
-    exch?: string;
-    token?: string;
-    tsym?: string;
-    name?: string;
-    exd?: string;
-    ls?: number | string;
-    optt?: string;
-    strprc?: number | string;
-    lp?: number | string;
-}
-
-interface NseChainRow {
-    expiryDate?: string;
-    strikePrice?: number | string;
-}
 
 interface IronCondorRun {
     mode: ExecutionMode;
@@ -147,26 +136,6 @@ function isPositive(value: unknown): value is number {
 function getExpiryDate(value: string): string {
     if (/^\d{4}-\d{2}-\d{2}$/.test(value.trim())) return value.trim();
     return toDateKey(parseNseDate(value));
-}
-
-function contractMatchesExpiry(contract: IronCondorContract, expiry: string): boolean {
-    if (contract.exd) {
-        try { return getExpiryDate(contract.exd) === expiry; } catch { return false; }
-    }
-    const match = /^NIFTY(\d{1,2})-?([A-Z]{3})-?(\d{2}|\d{4})(?:[CP]\d+|\d+(?:CE|PE))$/i.exec(contract.tsym || '');
-    if (!match) return false;
-    try {
-        const year = match[3].length === 2 ? `20${match[3]}` : match[3];
-        return getExpiryDate(`${match[1]}-${match[2]}-${year}`) === expiry;
-    } catch {
-        return false;
-    }
-}
-
-function brokerExpiry(expiry: string): string {
-    const date = parseNseDate(expiry);
-    const month = formatNseDate(date).split('-')[1];
-    return `${String(date.getUTCDate()).padStart(2, '0')}${month}${String(date.getUTCFullYear()).slice(-2)}`;
 }
 
 function validateConfig(config: EngineState['config']): void {
@@ -651,9 +620,7 @@ class IronCondorEngine {
             if (currentPnl >= run.risk.credit * this.state.config.profitTargetFraction) warnings.push('Profit target reached; evaluate exit');
             if (currentPnl <= -stopLoss) warnings.push('Configured stop-loss reached; evaluate exit');
             const expiryText = formatNseDate(new Date(`${run.expiry}T00:00:00.000Z`));
-            const expiryYear = new Date(`${run.expiry}T00:00:00.000Z`).getUTCFullYear();
-            const holidays = await nseService.getTradingHolidays(expiryYear);
-            const lastSafeExitDate = calculateEntryDate(expiryText, holidays, 2);
+            const lastSafeExitDate = calculateEntryDate(expiryText, [], 2);
             const expiryExitDue = istDateKey(now) >= lastSafeExitDate;
             if (expiryExitDue) warnings.push('Two-trading-day expiry exit threshold reached');
 
@@ -720,16 +687,7 @@ class IronCondorEngine {
 
     private async buildAnalysis(): Promise<NonNullable<EngineState['analysis']>> {
         const config = this.state.config;
-        const expiries = await nseService.getLiveExpiries('NIFTY');
         const now = Date.now();
-        const expiry = expiries
-            .map(value => value.trim().toUpperCase())
-            .filter(value => {
-                try { return Date.parse(`${getExpiryDate(value)}T15:30:00+05:30`) > now; } catch { return false; }
-            })
-            .sort((a, b) => Date.parse(getExpiryDate(a)) - Date.parse(getExpiryDate(b)))[0];
-        if (!expiry) throw new Error('No current NIFTY weekly expiry is available from the live expiry source');
-        const expiryKey = getExpiryDate(expiry);
 
         const [spotQuote, vixQuote] = await Promise.all([
             shoonya.getQuotes('NSE', '26000') as Promise<any>,
@@ -753,24 +711,48 @@ class IronCondorEngine {
         }
         const intradayRangePercent = (Math.max(...candleHighs) - Math.min(...candleLows)) / spot * 100;
 
-        const nseChain = await nseService.getOptionChainData('NIFTY');
-        const nseRows: NseChainRow[] = Array.isArray(nseChain?.records?.data) ? nseChain.records.data : [];
-        const anchorStrikes = nseRows
-            .filter(row => {
-                if (!row.expiryDate || !isPositive(Number(row.strikePrice))) return false;
-                try { return getExpiryDate(row.expiryDate) === expiryKey; } catch { return false; }
-            })
-            .map(row => Number(row.strikePrice));
-        const anchorStrike = anchorStrikes.sort((a, b) => Math.abs(a - spot) - Math.abs(b - spot))[0];
-        if (!isPositive(anchorStrike)) throw new Error(`NSE option chain has no listed strikes for NIFTY expiry ${expiry}`);
-        const anchorSymbol = `NIFTY${brokerExpiry(expiry)}C${anchorStrike}`;
-        const chain = await shoonya.getOptionChain('NFO', anchorSymbol, anchorStrike, 15) as IronCondorContract[];
+        const masterContracts: IronCondorContract[] = [];
+        const searchErrors: string[] = [];
+        for (const searchText of ['NIFTY CE', 'NIFTY']) {
+            try {
+                const results = await shoonya.searchScrip('NFO', searchText) as IronCondorContract[];
+                if (Array.isArray(results)) masterContracts.push(...results);
+            } catch (error) {
+                searchErrors.push(error instanceof Error ? error.message : String(error));
+            }
+        }
+        if (masterContracts.length === 0) {
+            throw new Error(`Shoonya SearchScrip returned no NIFTY option contracts${searchErrors.length ? `: ${searchErrors.join('; ')}` : ''}`);
+        }
+        const uniqueContracts = Array.from(new Map(masterContracts
+            .filter(contract => contract.token && contract.tsym)
+            .map(contract => [String(contract.token), contract])).values());
+        const futureExpiries = Array.from(new Set(uniqueContracts
+            .map(getContractExpiry)
+            .filter((expiry): expiry is string => Boolean(expiry))
+            .filter(expiry => Date.parse(`${expiry}T15:30:00+05:30`) > now)))
+            .sort();
+        const expiryKey = futureExpiries[0];
+        if (!expiryKey) throw new Error('Shoonya contract master has no unexpired NIFTY option expiry');
+        const expiry = formatNseDate(new Date(`${expiryKey}T00:00:00.000Z`));
+        const anchorContract = uniqueContracts
+            .filter(contract => contractMatchesExpiry(contract, expiryKey)
+                && (!contract.exch || contract.exch === 'NFO')
+                && getContractOptionType(contract) === 'CE'
+                && isPositive(getContractStrike(contract))
+                && Boolean(contract.token && contract.tsym))
+            .sort((a, b) => Math.abs(getContractStrike(a) - spot) - Math.abs(getContractStrike(b) - spot))[0];
+        if (!anchorContract?.tsym) {
+            throw new Error(`Shoonya NIFTY option contract search returned no call anchor for expiry ${expiry}`);
+        }
+        const anchorStrike = getContractStrike(anchorContract);
+        const chain = await shoonya.getOptionChain('NFO', anchorContract.tsym, anchorStrike, 15) as IronCondorContract[];
         if (!Array.isArray(chain) || chain.length === 0) throw new Error('Shoonya returned an empty NIFTY option chain');
         const years = expiryYears(`${expiryKey}T10:00:00.000Z`, now);
         const modelCandidates: Array<{ contract: IronCondorContract; candidate: OptionCandidate }> = [];
         const otmContracts = chain.filter(contract => {
-            const strike = Number(contract.strprc);
-            const type = contract.optt;
+            const strike = getContractStrike(contract);
+            const type = getContractOptionType(contract);
             if ((contract.exch && contract.exch !== 'NFO') || !contract.token || !contract.tsym
                 || (type !== 'CE' && type !== 'PE') || !isPositive(strike)) return false;
             if (type === 'CE' ? strike <= spot : strike >= spot) return false;
