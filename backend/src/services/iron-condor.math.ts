@@ -192,7 +192,9 @@ export function validateGreekResponse(
     type: OptionType,
     marketPrice: number,
     modelPrice: number,
-    tolerance: number
+    tolerance: number,
+    marketBid?: number,
+    marketAsk?: number
 ): Pick<OptionCandidate, 'delta' | 'gamma' | 'theta' | 'vega'> {
     const fields = type === 'CE'
         ? { delta: 'cal_delta', gamma: 'cal_gamma', theta: 'cal_theta', vega: 'cal_vega' }
@@ -202,14 +204,26 @@ export function validateGreekResponse(
     ) as Record<'delta' | 'gamma' | 'theta' | 'vega', number>;
     const apiPrice = Number(response[type === 'CE' ? 'cal_price' : 'put_price']);
     const priceTolerance = Math.max(0.5, marketPrice * tolerance);
+    const hasValidBook = Number.isFinite(marketBid) && Number.isFinite(marketAsk)
+        && Number(marketBid) > 0 && Number(marketAsk) >= Number(marketBid);
+    const lowerMarketPrice = hasValidBook ? Number(marketBid) - priceTolerance : marketPrice - priceTolerance;
+    const upperMarketPrice = hasValidBook ? Number(marketAsk) + priceTolerance : marketPrice + priceTolerance;
+    const localModelTolerance = Math.max(0.05, marketPrice * 0.0001);
 
     if (Object.values(values).some(value => !Number.isFinite(value))) {
         throw new Error(`Shoonya returned missing or invalid ${type} Greeks`);
     }
     if (!Number.isFinite(apiPrice) || apiPrice <= 0
-        || Math.abs(apiPrice - marketPrice) > priceTolerance
-        || Math.abs(modelPrice - marketPrice) > priceTolerance) {
-        throw new Error(`Shoonya ${type} model price does not agree with the live option price`);
+        || apiPrice < lowerMarketPrice || apiPrice > upperMarketPrice
+        || Math.abs(modelPrice - marketPrice) > localModelTolerance) {
+        const quoteBand = hasValidBook
+            ? `bid=${Number(marketBid).toFixed(2)}, ask=${Number(marketAsk).toFixed(2)}`
+            : 'bid/ask unavailable';
+        throw new Error(
+            `Shoonya ${type} model price mismatch: reference=${marketPrice.toFixed(2)}, `
+            + `Shoonya=${Number.isFinite(apiPrice) ? apiPrice.toFixed(2) : 'invalid'}, `
+            + `local=${modelPrice.toFixed(2)}, ${quoteBand}, tolerance=${priceTolerance.toFixed(2)}`
+        );
     }
     if (Math.abs(values.delta) > 1 || Math.abs(values.gamma) > 1 || Math.abs(values.theta) > 10_000 || Math.abs(values.vega) > 10_000) {
         throw new Error(`Shoonya returned out-of-range ${type} Greeks`);

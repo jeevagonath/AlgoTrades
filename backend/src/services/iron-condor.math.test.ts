@@ -101,9 +101,15 @@ assert.ok(Math.abs(vixShocked.volatility - 0.215) < 1e-12);
 
 assert.deepEqual(validateGreekResponse({
     cal_delta: 0.12, cal_gamma: 0.001, cal_theta: -1.2, cal_vega: 0.8, cal_price: 10.1
-}, 'CE', 10, 10.1, 0.2), {
+}, 'CE', 10, 10.01, 0.2), {
     delta: 0.12, gamma: 0.001, theta: -1.2, vega: 0.8
 });
+assert.doesNotThrow(() => validateGreekResponse({
+    cal_delta: 0.12, cal_gamma: 0.001, cal_theta: -1.2, cal_vega: 0.8, cal_price: 10.4
+}, 'CE', 10, 10, 0.01, 9.9, 10.1));
+assert.throws(() => validateGreekResponse({
+    cal_delta: 0.12, cal_gamma: 0.001, cal_theta: -1.2, cal_vega: 0.8, cal_price: 12
+}, 'CE', 10, 10, 0.01, 9, 11), /reference=10\.00.*Shoonya=12\.00.*bid=9\.00, ask=11\.00/);
 assert.throws(() => validateGreekResponse({
     cal_delta: 'bad', cal_gamma: 0.001, cal_theta: -1, cal_vega: 0.8, cal_price: 10
 }, 'CE', 10, 10, 0.2), /missing or invalid/);

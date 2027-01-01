@@ -588,8 +588,11 @@ class IronCondorEngine {
                 const quote: any = await shoonya.getQuotes('NFO', leg.token);
                 const price = Number(quote?.lp);
                 if (quote?.stat !== 'Ok' || !isPositive(price)) throw new Error(`Fresh LTP is missing for ${leg.symbol}`);
+                const bid = isPositive(Number(quote?.bp1)) ? Number(quote.bp1) : undefined;
+                const ask = isPositive(Number(quote?.sp1)) ? Number(quote.sp1) : undefined;
+                const referencePrice = bid && ask && ask >= bid ? (bid + ask) / 2 : price;
                 const years = expiryYears(`${run.expiry}T10:00:00.000Z`, now);
-                const iv = impliedVolatility(price, spot, leg.strike, years, this.state.config.riskFreeRate, leg.type);
+                const iv = impliedVolatility(referencePrice, spot, leg.strike, years, this.state.config.riskFreeRate, leg.type);
                 const modelPrice = blackScholesPrice(spot, leg.strike, years, this.state.config.riskFreeRate, iv, leg.type);
                 const response = await shoonya.getOptionGreek({
                     exch: 'NFO',
@@ -604,12 +607,20 @@ class IronCondorEngine {
                     optt: leg.type
                 });
                 validateGreekFreshness(response.request_time, Date.now(), this.state.config.maxGreekAgeMs);
-                const greeks = validateGreekResponse(response, leg.type, price, modelPrice, this.state.config.priceValidationTolerance);
+                const greeks = validateGreekResponse(
+                    response,
+                    leg.type,
+                    referencePrice,
+                    modelPrice,
+                    this.state.config.priceValidationTolerance,
+                    bid,
+                    ask
+                );
                 currentLegs.push({
                     ...leg,
                     ltp: price,
-                    bid: isPositive(Number(quote?.bp1)) ? Number(quote.bp1) : undefined,
-                    ask: isPositive(Number(quote?.sp1)) ? Number(quote.sp1) : undefined,
+                    bid,
+                    ask,
                     iv,
                     ...greeks,
                     receivedAt: now,
@@ -790,8 +801,8 @@ class IronCondorEngine {
             if (type === 'CE' ? strike <= spot : strike >= spot) return false;
             return contractMatchesExpiry(contract, expiryKey);
         });
-        for (let offset = 0; offset < otmContracts.length; offset += 5) {
-            const batch = otmContracts.slice(offset, offset + 5);
+        for (let offset = 0; offset < otmContracts.length; offset += 10) {
+            const batch = otmContracts.slice(offset, offset + 10);
             const quotes = await Promise.all(batch.map(contract => shoonya.getQuotes('NFO', String(contract.token)) as Promise<any>));
             const quoteReceivedAt = Date.now();
             for (let index = 0; index < batch.length; index += 1) {
@@ -801,9 +812,12 @@ class IronCondorEngine {
                 const type = getContractOptionType(contract);
                 if (!type) continue;
                 const ltp = Number(quote?.lp);
-                const lotSize = Number(quote?.ls || contract.ls);
+                const lotSize = Number(contract.ls);
                 if (quote?.stat !== 'Ok' || !isPositive(ltp) || !Number.isInteger(lotSize) || lotSize <= 0) continue;
-                const iv = impliedVolatility(ltp, spot, strike, years, config.riskFreeRate, type);
+                const bid = isPositive(Number(quote?.bp1)) ? Number(quote.bp1) : undefined;
+                const ask = isPositive(Number(quote?.sp1)) ? Number(quote.sp1) : undefined;
+                const referencePrice = bid && ask && ask >= bid ? (bid + ask) / 2 : ltp;
+                const iv = impliedVolatility(referencePrice, spot, strike, years, config.riskFreeRate, type);
                 const modelGreeks = blackScholesGreeks(spot, strike, years, config.riskFreeRate, iv, type);
                 modelCandidates.push({
                     contract,
@@ -815,8 +829,8 @@ class IronCondorEngine {
                         type,
                         lotSize,
                         ltp,
-                        bid: isPositive(Number(quote?.bp1)) ? Number(quote.bp1) : undefined,
-                        ask: isPositive(Number(quote?.sp1)) ? Number(quote.sp1) : undefined,
+                        bid,
+                        ask,
                         iv,
                         ...modelGreeks,
                         receivedAt: quoteReceivedAt,
@@ -824,7 +838,7 @@ class IronCondorEngine {
                     }
                 });
             }
-            if (offset + 5 < otmContracts.length) await new Promise(resolve => setTimeout(resolve, 100));
+            if (offset + 10 < otmContracts.length) await new Promise(resolve => setTimeout(resolve, 1_000));
         }
         if (modelCandidates.length === 0) throw new Error('No valid same-expiry contracts with current option-chain prices were returned');
 
@@ -843,16 +857,23 @@ class IronCondorEngine {
 
         const freshCandidates: OptionCandidate[] = [];
         for (const { contract, candidate } of shortlisted.values()) {
-            const quote: any = await shoonya.getQuotes('NFO', candidate.token);
-            const quoteReceivedAt = Date.now();
-            const ltp = Number(quote?.lp);
-            const bid = Number(quote?.bp1);
-            const ask = Number(quote?.sp1);
-            if (quote?.stat !== 'Ok' || !isPositive(ltp)) {
-                throw new Error(`Fresh quote is missing for selected contract ${candidate.symbol}`);
+            let ltp = candidate.ltp;
+            let bid = candidate.bid;
+            let ask = candidate.ask;
+            let quoteReceivedAt = candidate.quoteReceivedAt || candidate.receivedAt;
+            if (Date.now() - quoteReceivedAt > config.maxQuoteAgeMs) {
+                const quote: any = await shoonya.getQuotes('NFO', candidate.token);
+                quoteReceivedAt = Date.now();
+                ltp = Number(quote?.lp);
+                bid = isPositive(Number(quote?.bp1)) ? Number(quote.bp1) : undefined;
+                ask = isPositive(Number(quote?.sp1)) ? Number(quote.sp1) : undefined;
+                if (quote?.stat !== 'Ok' || !isPositive(ltp)) {
+                    throw new Error(`Fresh quote is missing for selected contract ${candidate.symbol}`);
+                }
             }
+            const referencePrice = bid && ask && ask >= bid ? (bid + ask) / 2 : ltp;
             const iv = impliedVolatility(
-                ltp,
+                referencePrice,
                 spot,
                 candidate.strike,
                 years,
@@ -877,11 +898,13 @@ class IronCondorEngine {
             const greeks = validateGreekResponse(
                 greekResponse,
                 candidate.type,
-                ltp,
+                referencePrice,
                 modelPrice,
-                config.priceValidationTolerance
+                config.priceValidationTolerance,
+                bid,
+                ask
             );
-            const lotSize = Number(quote?.ls || contract.ls);
+            const lotSize = Number(candidate.lotSize || contract.ls);
             if (!Number.isInteger(lotSize) || lotSize <= 0) {
                 throw new Error(`Invalid current contract lot size for ${candidate.symbol}`);
             }
