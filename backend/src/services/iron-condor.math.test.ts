@@ -110,7 +110,8 @@ assert.throws(() => validateGreekResponse({
 assert.throws(() => validateGreekResponse({
     cal_delta: -0.12, cal_gamma: 0.001, cal_theta: -1, cal_vega: 0.8, cal_price: 10
 }, 'CE', 10, 10, 0.2), /directionally invalid/);
-assert.equal(toGreekApiExpiry('08-JAN-2026'), '2026-01-08');
+assert.equal(toGreekApiExpiry('08-JAN-2026'), '08-JAN-2026');
+assert.equal(toGreekApiExpiry('2026-01-08'), '08-JAN-2026');
 assert.doesNotThrow(() => validateGreekFreshness('09:30:00 01-01-2026', now, 60_000));
 assert.throws(() => validateGreekFreshness('09:20:00 01-01-2026', now, 60_000), /stale/);
 assert.throws(() => selectIronCondorLegs(

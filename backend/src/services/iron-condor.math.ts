@@ -409,16 +409,19 @@ export function getPositionRiskWarnings(
 }
 
 export function toGreekApiExpiry(expiry: string): string {
-    const match = /^(\d{1,2})-([A-Z]{3})-(\d{2}|\d{4})$/i.exec(expiry.trim());
-    const months: Record<string, number> = {
+    const monthIndexes: Record<string, number> = {
         JAN: 0, FEB: 1, MAR: 2, APR: 3, MAY: 4, JUN: 5,
         JUL: 6, AUG: 7, SEP: 8, OCT: 9, NOV: 10, DEC: 11
     };
+    const match = /^(\d{1,2})-([A-Z]{3})-(\d{2}|\d{4})$/i.exec(expiry.trim());
     const yearPart = match ? Number(match[3]) : 0;
     const year = match ? (match[3].length === 2 ? 2000 + yearPart : yearPart) : 0;
-    const date = match && months[match[2].toUpperCase()] !== undefined
-        ? new Date(Date.UTC(year, months[match[2].toUpperCase()], Number(match[1])))
+    const month = match ? monthIndexes[match[2].toUpperCase()] : undefined;
+    const date = match && month !== undefined
+        ? new Date(Date.UTC(year, month, Number(match[1])))
         : new Date(expiry);
     if (Number.isNaN(date.getTime())) throw new Error(`Invalid contract expiry: ${expiry}`);
-    return date.toISOString().slice(0, 10);
+    const monthNames = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+    const day = String(date.getUTCDate()).padStart(2, '0');
+    return `${day}-${monthNames[date.getUTCMonth()]}-${date.getUTCFullYear()}`;
 }

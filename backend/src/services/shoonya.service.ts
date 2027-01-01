@@ -428,9 +428,13 @@ class ShoonyaService {
     }
 
     async getOptionGreek(params: {
+        exch: 'NFO';
+        tsym: string;
         exd: string;
         strprc: number;
         sptprc: number;
+        cnt: number;
+        ltp: number;
         int_rate: number;
         volatility: number;
         optt: 'CE' | 'PE';
@@ -438,8 +442,11 @@ class ShoonyaService {
         if (!this.api.get_option_greek) {
             throw new Error('Shoonya GetOptionGreek API is unavailable');
         }
-        if (!params.exd || !Number.isFinite(params.strprc) || params.strprc <= 0
+        if (params.exch !== 'NFO' || !params.tsym.trim() || !params.exd
+            || !Number.isFinite(params.strprc) || params.strprc <= 0
             || !Number.isFinite(params.sptprc) || params.sptprc <= 0
+            || !Number.isInteger(params.cnt) || params.cnt <= 0
+            || !Number.isFinite(params.ltp) || params.ltp < 0
             || !Number.isFinite(params.int_rate)
             || !Number.isFinite(params.volatility) || params.volatility <= 0
             || (params.optt !== 'CE' && params.optt !== 'PE')) {

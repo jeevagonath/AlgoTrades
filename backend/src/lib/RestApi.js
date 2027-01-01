@@ -22,7 +22,7 @@ function redactSensitiveValues(value) {
   if (Array.isArray(value)) return value.map(redactSensitiveValues);
   if (!value || typeof value !== 'object') return value;
 
-  const sensitiveField = /^(jkey|pwd|password|factor2|totp|appkey|secret|secretkey|susertoken|access_token|authorization)$/i;
+  const sensitiveField = /^(uid|jkey|pwd|password|factor2|totp|appkey|secret|secretkey|susertoken|access_token|authorization)$/i;
   return Object.fromEntries(Object.entries(value).map(([key, child]) => [
     key,
     sensitiveField.test(key) ? '[REDACTED]' : redactSensitiveValues(child)
@@ -359,9 +359,13 @@ var NorenRestApi = function (params) {
   self.get_option_greek = function (params) {
     const values = {
       uid: self.__username,
+      exch: params.exch,
+      tsym: params.tsym,
       exd: params.exd,
       strprc: String(params.strprc),
       sptprc: String(params.sptprc),
+      cnt: String(params.cnt),
+      ltp: String(params.ltp),
       int_rate: String(params.int_rate),
       volatility: String(params.volatility),
       optt: params.optt

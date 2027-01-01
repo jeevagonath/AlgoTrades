@@ -45,6 +45,11 @@ interface IronCondorContract {
     lp?: number | string;
 }
 
+interface NseChainRow {
+    expiryDate?: string;
+    strikePrice?: number | string;
+}
+
 interface IronCondorRun {
     mode: ExecutionMode;
     expiry: string;
@@ -148,13 +153,20 @@ function contractMatchesExpiry(contract: IronCondorContract, expiry: string): bo
     if (contract.exd) {
         try { return getExpiryDate(contract.exd) === expiry; } catch { return false; }
     }
-    const match = /^NIFTY(\d{1,2})-?([A-Z]{3})-?(\d{2})[CP]\d+$/i.exec(contract.tsym || '');
+    const match = /^NIFTY(\d{1,2})-?([A-Z]{3})-?(\d{2}|\d{4})(?:[CP]\d+|\d+(?:CE|PE))$/i.exec(contract.tsym || '');
     if (!match) return false;
     try {
-        return getExpiryDate(`${match[1]}-${match[2]}-20${match[3]}`) === expiry;
+        const year = match[3].length === 2 ? `20${match[3]}` : match[3];
+        return getExpiryDate(`${match[1]}-${match[2]}-${year}`) === expiry;
     } catch {
         return false;
     }
+}
+
+function brokerExpiry(expiry: string): string {
+    const date = parseNseDate(expiry);
+    const month = formatNseDate(date).split('-')[1];
+    return `${String(date.getUTCDate()).padStart(2, '0')}${month}${String(date.getUTCFullYear()).slice(-2)}`;
 }
 
 function validateConfig(config: EngineState['config']): void {
@@ -588,9 +600,13 @@ class IronCondorEngine {
                 const iv = impliedVolatility(price, spot, leg.strike, years, this.state.config.riskFreeRate, leg.type);
                 const modelPrice = blackScholesPrice(spot, leg.strike, years, this.state.config.riskFreeRate, iv, leg.type);
                 const response = await shoonya.getOptionGreek({
+                    exch: 'NFO',
+                    tsym: leg.symbol,
                     exd: toGreekApiExpiry(leg.expiry),
                     strprc: leg.strike,
                     sptprc: spot,
+                    cnt: 10,
+                    ltp: 0,
                     int_rate: this.state.config.riskFreeRate,
                     volatility: iv,
                     optt: leg.type
@@ -737,16 +753,18 @@ class IronCondorEngine {
         }
         const intradayRangePercent = (Math.max(...candleHighs) - Math.min(...candleLows)) / spot * 100;
 
-        const contracts = await shoonya.searchScrip('NFO', 'NIFTY') as IronCondorContract[];
-        const anchorContract = contracts
-            .filter(contract => contract.optt === 'CE'
-                && contractMatchesExpiry(contract, expiryKey)
-                && isPositive(Number(contract.strprc))
-                && Boolean(contract.token && contract.tsym))
-            .sort((a, b) => Math.abs(Number(a.strprc) - spot) - Math.abs(Number(b.strprc) - spot))[0];
-        if (!anchorContract?.tsym) throw new Error(`Shoonya contract master has no current-expiry NIFTY option anchor for ${expiry}`);
-        const anchorStrike = Number(anchorContract.strprc);
-        const chain = await shoonya.getOptionChain('NFO', anchorContract.tsym, anchorStrike, 15) as IronCondorContract[];
+        const nseChain = await nseService.getOptionChainData('NIFTY');
+        const nseRows: NseChainRow[] = Array.isArray(nseChain?.records?.data) ? nseChain.records.data : [];
+        const anchorStrikes = nseRows
+            .filter(row => {
+                if (!row.expiryDate || !isPositive(Number(row.strikePrice))) return false;
+                try { return getExpiryDate(row.expiryDate) === expiryKey; } catch { return false; }
+            })
+            .map(row => Number(row.strikePrice));
+        const anchorStrike = anchorStrikes.sort((a, b) => Math.abs(a - spot) - Math.abs(b - spot))[0];
+        if (!isPositive(anchorStrike)) throw new Error(`NSE option chain has no listed strikes for NIFTY expiry ${expiry}`);
+        const anchorSymbol = `NIFTY${brokerExpiry(expiry)}C${anchorStrike}`;
+        const chain = await shoonya.getOptionChain('NFO', anchorSymbol, anchorStrike, 15) as IronCondorContract[];
         if (!Array.isArray(chain) || chain.length === 0) throw new Error('Shoonya returned an empty NIFTY option chain');
         const years = expiryYears(`${expiryKey}T10:00:00.000Z`, now);
         const modelCandidates: Array<{ contract: IronCondorContract; candidate: OptionCandidate }> = [];
@@ -828,9 +846,13 @@ class IronCondorEngine {
             );
             const modelPrice = blackScholesPrice(spot, candidate.strike, years, config.riskFreeRate, iv, candidate.type);
             const greekResponse = await shoonya.getOptionGreek({
+                exch: 'NFO',
+                tsym: candidate.symbol,
                 exd: toGreekApiExpiry(expiry),
                 strprc: candidate.strike,
                 sptprc: spot,
+                cnt: 10,
+                ltp: 0,
                 int_rate: config.riskFreeRate,
                 volatility: iv,
                 optt: candidate.type
