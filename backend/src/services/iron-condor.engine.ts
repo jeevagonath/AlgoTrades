@@ -44,6 +44,8 @@ import {
 
 type ExecutionMode = 'PAPER' | 'LIVE';
 
+const NIFTY_OPTION_STRIKE_INTERVAL = 50;
+
 interface IronCondorRun {
     mode: ExecutionMode;
     expiry: string;
@@ -760,21 +762,20 @@ class IronCondorEngine {
                 && isPositive(getContractStrike(contract))
                 && Boolean(contract.token && contract.tsym))
             .sort((a, b) => Math.abs(getContractStrike(a) - spot) - Math.abs(getContractStrike(b) - spot))[0];
-        const anchorStrike = anchorContract
+        const masterSeedStrike = anchorContract
             ? getContractStrike(anchorContract)
             : uniqueContracts
                 .map(getContractStrike)
                 .filter(isPositive)
                 .sort((a, b) => Math.abs(a - spot) - Math.abs(b - spot))[0];
-        if (!isPositive(anchorStrike)) {
-            throw new Error('Shoonya contract master returned no NIFTY option strikes to seed the configured weekly expiry');
-        }
+        const anchorStrike = masterSeedStrike
+            || Math.round(spot / NIFTY_OPTION_STRIKE_INTERVAL) * NIFTY_OPTION_STRIKE_INTERVAL;
         const anchorSymbol = anchorContract?.tsym || `NIFTY${brokerExpiry(expiry)}C${anchorStrike}`;
         if (!anchorContract) {
             await db.addNiftyIronCondorLog(
                 expiryKey,
                 'warning',
-                `Shoonya SearchScrip did not return a ${expiry} option seed; using a generated chain seed${searchErrors.length ? `: ${searchErrors.join('; ')}` : ''}`
+                `Shoonya SearchScrip did not return a ${expiry} option seed; using ${masterSeedStrike ? 'a strike from another listed NIFTY option' : `the ${NIFTY_OPTION_STRIKE_INTERVAL}-point NIFTY strike step`} only to seed GetOptionChain${searchErrors.length ? `: ${searchErrors.join('; ')}` : ''}`
             );
         }
         const chain = await shoonya.getOptionChain('NFO', anchorSymbol, anchorStrike, 15) as IronCondorContract[];
@@ -796,8 +797,9 @@ class IronCondorEngine {
             for (let index = 0; index < batch.length; index += 1) {
                 const contract = batch[index];
                 const quote = quotes[index];
-                const strike = Number(contract.strprc);
-                const type = contract.optt as 'CE' | 'PE';
+                const strike = getContractStrike(contract);
+                const type = getContractOptionType(contract);
+                if (!type) continue;
                 const ltp = Number(quote?.lp);
                 const lotSize = Number(quote?.ls || contract.ls);
                 if (quote?.stat !== 'Ok' || !isPositive(ltp) || !Number.isInteger(lotSize) || lotSize <= 0) continue;
