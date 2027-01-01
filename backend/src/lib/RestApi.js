@@ -83,6 +83,7 @@ var NorenRestApi = function (params) {
     'searchscrip': '/SearchScrip',
     'TPSeries': '/TPSeries',
     'optionchain': '/GetOptionChain',
+    'option_greek': '/GetOptionGreek',
     'holdings': '/Holdings',
     'limits': '/Limits',
     'positions': '/PositionBook',
@@ -353,6 +354,19 @@ var NorenRestApi = function (params) {
     let reply = post_request("optionchain", values, self.__susertoken);
 
     return reply;
+  };
+
+  self.get_option_greek = function (params) {
+    const values = {
+      uid: self.__username,
+      exd: params.exd,
+      strprc: String(params.strprc),
+      sptprc: String(params.sptprc),
+      int_rate: String(params.int_rate),
+      volatility: String(params.volatility),
+      optt: params.optt
+    };
+    return post_request("option_greek", values, self.__susertoken);
   };
 
   /**

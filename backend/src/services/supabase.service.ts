@@ -219,6 +219,115 @@ export const db = {
         return data || [];
     },
 
+    async getNiftyIronCondorConfig() {
+        const { data, error } = await supabase
+            .from('nifty_iron_condor_config')
+            .select('enabled, config')
+            .eq('id', 'default')
+            .maybeSingle();
+        if (error) throw new Error(`Could not load NIFTY iron condor config: ${error.message}`);
+        return data;
+    },
+
+    async saveNiftyIronCondorConfig(enabled: boolean, config: object) {
+        const { data, error } = await supabase
+            .from('nifty_iron_condor_config')
+            .upsert({ id: 'default', enabled, config, updated_at: new Date().toISOString() })
+            .select('enabled, config')
+            .single();
+        if (error) throw new Error(`Could not save NIFTY iron condor config: ${error.message}`);
+        return data;
+    },
+
+    async getNiftyIronCondorRun(expiry: string) {
+        const { data, error } = await supabase
+            .from('nifty_iron_condor_runs')
+            .select('expiry, status, data')
+            .eq('expiry', expiry)
+            .maybeSingle();
+        if (error) throw new Error(`Could not load NIFTY iron condor run: ${error.message}`);
+        return data;
+    },
+
+    async getActiveNiftyIronCondorRun() {
+        const { data, error } = await supabase
+            .from('nifty_iron_condor_runs')
+            .select('expiry, status, data')
+            .in('status', ['ENTERING', 'ACTIVE', 'EXIT_EVALUATION', 'EXITING', 'RECONCILIATION_REQUIRED'])
+            .order('expiry', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+        if (error) throw new Error(`Could not load active NIFTY iron condor run: ${error.message}`);
+        return data;
+    },
+
+    async createNiftyIronCondorRun(expiry: string, status: string, data: object) {
+        const { data: row, error } = await supabase
+            .from('nifty_iron_condor_runs')
+            .insert({ expiry, status, data, updated_at: new Date().toISOString() })
+            .select('expiry, status, data')
+            .single();
+        if (error?.code === '23505') return null;
+        if (error) throw new Error(`Could not create NIFTY iron condor run: ${error.message}`);
+        return row;
+    },
+
+    async updateNiftyIronCondorRun(expiry: string, status: string, data: object) {
+        const { data: row, error } = await supabase
+            .from('nifty_iron_condor_runs')
+            .update({ status, data, updated_at: new Date().toISOString() })
+            .eq('expiry', expiry)
+            .select('expiry, status, data')
+            .single();
+        if (error) throw new Error(`Could not update NIFTY iron condor run: ${error.message}`);
+        return row;
+    },
+
+    async addNiftyIronCondorLog(expiry: string | null, level: string, message: string) {
+        const { error } = await supabase
+            .from('nifty_iron_condor_logs')
+            .insert({ expiry, level, message });
+        if (error) throw new Error(`Could not save NIFTY iron condor log: ${error.message}`);
+    },
+
+    async getNiftyIronCondorLogs(limit: number = 100) {
+        const { data, error } = await supabase
+            .from('nifty_iron_condor_logs')
+            .select('expiry, level, message, created_at')
+            .order('created_at', { ascending: false })
+            .limit(limit);
+        if (error) throw new Error(`Could not load NIFTY iron condor logs: ${error.message}`);
+        return data || [];
+    },
+
+    async getNiftyIronCondorMarketHistory(limit: number = 60) {
+        const { data, error } = await supabase
+            .from('nifty_iron_condor_market_history')
+            .select('session_date, implied_volatility, spot, india_vix')
+            .order('session_date', { ascending: false })
+            .limit(limit);
+        if (error) throw new Error(`Could not load NIFTY iron condor IV history: ${error.message}`);
+        return data || [];
+    },
+
+    async saveNiftyIronCondorMarketSample(
+        sessionDate: string,
+        impliedVolatility: number,
+        spot: number,
+        indiaVix: number
+    ) {
+        const { error } = await supabase
+            .from('nifty_iron_condor_market_history')
+            .upsert({
+                session_date: sessionDate,
+                implied_volatility: impliedVolatility,
+                spot,
+                india_vix: indiaVix,
+                updated_at: new Date().toISOString()
+            });
+        if (error) throw new Error(`Could not save NIFTY iron condor IV history: ${error.message}`);
+    },
+
     async getCrudeBreakoutConfig() {
         const { data, error } = await supabase
             .from('crude_oil_breakout_config')

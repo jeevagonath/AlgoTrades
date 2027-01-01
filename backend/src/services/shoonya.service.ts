@@ -400,6 +400,7 @@ class ShoonyaService {
                 jKey: this.api?.__susertoken ? '[REDACTED; sent]' : '[REDACTED; missing]'
             });
         }
+
         return new Promise((resolve, reject) => {
             this.api.get_option_chain(exchange, tradingsymbol, strikeprice, count)
                 .then((res: any) => {
@@ -410,6 +411,7 @@ class ShoonyaService {
                             values: res?.values
                         });
                     }
+
                     if (res.stat === 'Ok') {
                         resolve(res.values);
                     } else {
@@ -423,6 +425,31 @@ class ShoonyaService {
                     reject(error instanceof Error ? error : new Error(getErrorMessage(error)));
                 });
         });
+    }
+
+    async getOptionGreek(params: {
+        exd: string;
+        strprc: number;
+        sptprc: number;
+        int_rate: number;
+        volatility: number;
+        optt: 'CE' | 'PE';
+    }): Promise<Record<string, unknown>> {
+        if (!this.api.get_option_greek) {
+            throw new Error('Shoonya GetOptionGreek API is unavailable');
+        }
+        if (!params.exd || !Number.isFinite(params.strprc) || params.strprc <= 0
+            || !Number.isFinite(params.sptprc) || params.sptprc <= 0
+            || !Number.isFinite(params.int_rate)
+            || !Number.isFinite(params.volatility) || params.volatility <= 0
+            || (params.optt !== 'CE' && params.optt !== 'PE')) {
+            throw new Error('Invalid inputs for Shoonya GetOptionGreek');
+        }
+        const result = await this.api.get_option_greek(params);
+        if (!result || String(result.stat || '').toUpperCase() !== 'OK') {
+            throw new Error(result?.emsg || 'Shoonya GetOptionGreek request failed');
+        }
+        return result as Record<string, unknown>;
     }
 
     async getQuotes(exchange: string, token: string) {

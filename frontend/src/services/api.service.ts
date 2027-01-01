@@ -185,6 +185,55 @@ export const niftyWeeklyApi = {
     },
 };
 
+export const niftyIronCondorApi = {
+    getState: async () => {
+        const response = await apiClient.get('/nifty-iron-condor/state');
+        return response.data.data;
+    },
+    getLogs: async () => {
+        const response = await apiClient.get('/nifty-iron-condor/logs');
+        return response.data.data;
+    },
+    updateConfig: async (config: object) => {
+        const response = await apiClient.put('/nifty-iron-condor/config', config);
+        return response.data;
+    },
+    enable: async () => {
+        const response = await apiClient.post('/nifty-iron-condor/enable');
+        return response.data;
+    },
+    disable: async () => {
+        const response = await apiClient.post('/nifty-iron-condor/disable');
+        return response.data;
+    },
+    analyze: async () => {
+        const response = await apiClient.post('/nifty-iron-condor/analyze');
+        return response.data;
+    },
+    refresh: async () => {
+        const response = await apiClient.post('/nifty-iron-condor/refresh');
+        return response.data;
+    },
+    paperEntry: async () => {
+        const response = await apiClient.post('/nifty-iron-condor/paper-entry');
+        return response.data;
+    },
+    liveEntry: async (confirmation: string) => {
+        const response = await apiClient.post('/nifty-iron-condor/live-entry', undefined, {
+            headers: { 'X-Iron-Condor-Confirmation': confirmation }
+        });
+        return response.data;
+    },
+    exit: async () => {
+        const response = await apiClient.post('/nifty-iron-condor/exit');
+        return response.data;
+    },
+    stressTest: async (scenario: 'NIFTY_UP_200' | 'NIFTY_DOWN_200' | 'VIX_UP_3' | 'ONE_TRADING_DAY') => {
+        const response = await apiClient.post('/nifty-iron-condor/stress-test', { scenario });
+        return response.data.data;
+    }
+};
+
 export const crudeBreakoutApi = {
     getState: async () => {
         const response = await apiClient.get('/crude-breakout/state');

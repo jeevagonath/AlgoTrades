@@ -12,6 +12,7 @@ import { PositionDetailsModal } from '@/components/PositionDetailsModal';
 import { OptionChain } from '@/components/OptionChain';
 import { IndicesWidget } from '@/components/IndicesWidget';
 import { NiftyWeeklyWorkspace } from '@/components/NiftyWeeklyWorkspace';
+import { NiftyIronCondorWorkspace } from '@/components/NiftyIronCondorWorkspace';
 import { CrudeBreakoutWorkspace } from '@/components/CrudeBreakoutWorkspace';
 import { CrudeOptionsBreakoutWorkspace } from '@/components/CrudeOptionsBreakoutWorkspace';
 import AllStrategiesPnl from '@/pages/AllStrategiesPnl';
@@ -116,14 +117,14 @@ const parseExpiryDate = (dateStr: string) => {
     return new Date(2000 + parseInt(year), months[month.toUpperCase()], parseInt(day));
 };
 
-type Workspace = 'NIFTY' | 'NIFTY_FUTURES' | 'CRUDE_BREAKOUT' | 'CRUDE_OPTIONS';
+type Workspace = 'NIFTY' | 'NIFTY_FUTURES' | 'NIFTY_IRON_CONDOR' | 'CRUDE_BREAKOUT' | 'CRUDE_OPTIONS';
 type WorkspacePreference = Workspace | 'CRUDE_AFTER_4PM';
 
 const WORKSPACE_PREFERENCE_KEY = 'algotrades.defaultWorkspace';
 
 function readWorkspacePreference(): WorkspacePreference {
     const saved = window.localStorage.getItem(WORKSPACE_PREFERENCE_KEY);
-    if (saved === 'NIFTY' || saved === 'NIFTY_FUTURES' || saved === 'CRUDE_BREAKOUT'
+    if (saved === 'NIFTY' || saved === 'NIFTY_FUTURES' || saved === 'NIFTY_IRON_CONDOR' || saved === 'CRUDE_BREAKOUT'
         || saved === 'CRUDE_OPTIONS' || saved === 'CRUDE_AFTER_4PM') {
         return saved;
     }
@@ -1146,6 +1147,19 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                 </button>
                 <button
                     type="button"
+                    onClick={() => handleInstrumentChange('NIFTY_IRON_CONDOR')}
+                    aria-label="NIFTY Iron Condor workspace"
+                    aria-current={selectedInstrument === 'NIFTY_IRON_CONDOR' ? 'page' : undefined}
+                    title="NIFTY Iron Condor (IC)"
+                    className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${selectedInstrument === 'NIFTY_IRON_CONDOR'
+                        ? 'bg-blue-600 text-white shadow-lg shadow-blue-900/20'
+                        : 'text-slate-500 hover:bg-slate-100 hover:text-foreground dark:hover:bg-slate-800'
+                        }`}
+                >
+                    <span aria-hidden="true" className="text-[11px] font-black tracking-tight">IC</span>
+                </button>
+                <button
+                    type="button"
                     onClick={() => handleInstrumentChange('CRUDE_BREAKOUT')}
                     aria-label="Crude Futures workspace"
                     aria-current={selectedInstrument === 'CRUDE_BREAKOUT' ? 'page' : undefined}
@@ -1401,6 +1415,14 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                                 className={`flex flex-col items-center gap-1 rounded-lg px-2 py-3 text-xs font-bold ${selectedInstrument === 'NIFTY_FUTURES' ? 'bg-blue-600 text-white' : 'bg-background text-slate-600 dark:text-slate-300'}`}
                             >
                                 <Activity className="h-4 w-4" />NIFTY Futures
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => handleInstrumentChange('NIFTY_IRON_CONDOR')}
+                                aria-current={selectedInstrument === 'NIFTY_IRON_CONDOR' ? 'page' : undefined}
+                                className={`flex flex-col items-center gap-1 rounded-lg px-2 py-3 text-xs font-bold ${selectedInstrument === 'NIFTY_IRON_CONDOR' ? 'bg-blue-600 text-white' : 'bg-background text-slate-600 dark:text-slate-300'}`}
+                            >
+                                <Shield className="h-4 w-4" />Iron Condor
                             </button>
                             <button
                                 type="button"
@@ -1695,6 +1717,7 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                             >
                                 <option value="NIFTY">NIFTY by default</option>
                                 <option value="NIFTY_FUTURES">NIFTY Futures by default</option>
+                                <option value="NIFTY_IRON_CONDOR">NIFTY Iron Condor by default</option>
                                 <option value="CRUDE_BREAKOUT">Crude Futures by default</option>
                                 <option value="CRUDE_OPTIONS">Crude Options by default</option>
                                 <option value="CRUDE_AFTER_4PM">Crude after 4 PM IST</option>
@@ -2328,6 +2351,8 @@ const Dashboard = ({ onLogout, onShowApiDocs }: { onLogout: () => void, onShowAp
                     </div>
                 ) : selectedInstrument === 'NIFTY_FUTURES' ? (
                     <NiftyWeeklyWorkspace />
+                ) : selectedInstrument === 'NIFTY_IRON_CONDOR' ? (
+                    <NiftyIronCondorWorkspace />
                 ) : selectedInstrument === 'CRUDE_BREAKOUT' ? (
                     <CrudeBreakoutWorkspace />
                 ) : (

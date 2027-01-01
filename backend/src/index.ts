@@ -10,10 +10,12 @@ import { strategyRoutes } from './routes/strategy.routes';
 import { analyticsRoutes } from './routes/analytics.routes';
 import { proxyRoutes } from './routes/proxy.routes';
 import { niftyWeeklyRoutes } from './routes/nifty-weekly.routes';
+import { niftyIronCondorRoutes } from './routes/nifty-iron-condor.routes';
 import { crudeBreakoutRoutes } from './routes/crude-breakout.routes';
 import { crudeOptionsBreakoutRoutes } from './routes/crude-options-breakout.routes';
 import { strategyEngine } from './services/strategy.engine';
 import { niftyWeeklyEngine } from './services/nifty.weekly.engine';
+import { niftyIronCondorEngine } from './services/iron-condor.engine';
 import { crudeOilBreakoutEngine } from './services/crude.oil.breakout.engine';
 import { crudeOilOptionsBreakoutEngine } from './services/crude.oil.options.breakout.engine';
 import { socketService } from './services/socket.service';
@@ -29,7 +31,7 @@ app.register(cors, {
         cb(null, true);
     },
     methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-    allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With", "Accept"],
+    allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With", "Accept", "X-Iron-Condor-Confirmation"],
     credentials: true,
 });
 
@@ -47,6 +49,7 @@ app.setErrorHandler((error: any, request, reply) => {
 app.register(authRoutes, { prefix: '/api/auth' });
 app.register(strategyRoutes, { prefix: '/api/strategy' });
 app.register(niftyWeeklyRoutes, { prefix: '/api/nifty-weekly' });
+app.register(niftyIronCondorRoutes, { prefix: '/api/nifty-iron-condor' });
 app.register(crudeBreakoutRoutes, { prefix: '/api/crude-breakout' });
 app.register(crudeOptionsBreakoutRoutes, { prefix: '/api/crude-options-breakout' });
 app.register(analyticsRoutes, { prefix: '/api/analytics' });
@@ -106,6 +109,9 @@ const start = async () => {
         console.log('[System] Resuming isolated NIFTY weekly futures + PE engine...');
         await niftyWeeklyEngine.resume();
         console.log('[System] NIFTY weekly engine startup completed.');
+        console.log('[System] Loading isolated NIFTY Iron Condor engine...');
+        await niftyIronCondorEngine.resume();
+        console.log('[System] NIFTY Iron Condor engine startup completed.');
         console.log('[System] Resuming isolated Crude Oil breakout engine...');
         await crudeOilBreakoutEngine.resume();
         console.log('[System] Crude Oil breakout engine startup completed.');
