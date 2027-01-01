@@ -4,7 +4,6 @@ import { shoonya } from './shoonya.service';
 import { socketService } from './socket.service';
 import {
     contractMatchesExpiry,
-    getContractExpiry,
     getContractOptionType,
     getContractStrike,
     type IronCondorContract
@@ -35,7 +34,13 @@ import {
     type OptionCandidate,
     type StressScenario
 } from './iron-condor.math';
-import { calculateEntryDate, formatNseDate, parseNseDate, toDateKey } from './nifty.weekly.strategy';
+import {
+    calculateEntryDate,
+    formatNseDate,
+    parseNseDate,
+    selectCurrentWeeklyExpiry,
+    toDateKey
+} from './nifty.weekly.strategy';
 
 type ExecutionMode = 'PAPER' | 'LIVE';
 
@@ -138,6 +143,11 @@ function getExpiryDate(value: string): string {
     return toDateKey(parseNseDate(value));
 }
 
+function brokerExpiry(expiry: string): string {
+    const [day, month, year] = formatNseDate(parseNseDate(expiry)).split('-');
+    return `${day}${month}${year.slice(-2)}`;
+}
+
 function validateConfig(config: EngineState['config']): void {
     if (config.MODE !== 'PAPER' && config.MODE !== 'LIVE') throw new Error('Execution mode must be PAPER or LIVE');
     for (const [key, value] of Object.entries(config)) {
@@ -202,6 +212,17 @@ function istDateKey(now: number): string {
     }).formatToParts(new Date(now));
     const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
     return `${values.year}-${values.month}-${values.day}`;
+}
+
+function istMinutes(date: Date): number {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Kolkata',
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23'
+    }).formatToParts(date);
+    const values = Object.fromEntries(parts.map(part => [part.type, Number(part.value)]));
+    return values.hour * 60 + values.minute;
 }
 
 function istMarketOpenEpochSeconds(now: number): string {
@@ -688,6 +709,14 @@ class IronCondorEngine {
     private async buildAnalysis(): Promise<NonNullable<EngineState['analysis']>> {
         const config = this.state.config;
         const now = Date.now();
+        const configuredExpiries = await db.getManualExpiries();
+        const expiry = selectCurrentWeeklyExpiry(
+            configuredExpiries,
+            istDateKey(now),
+            istMinutes(new Date(now))
+        );
+        if (!expiry) throw new Error('No unexpired NIFTY weekly expiry is configured in manual_expiry_settings');
+        const expiryKey = getExpiryDate(expiry);
 
         const [spotQuote, vixQuote] = await Promise.all([
             shoonya.getQuotes('NSE', '26000') as Promise<any>,
@@ -721,32 +750,34 @@ class IronCondorEngine {
                 searchErrors.push(error instanceof Error ? error.message : String(error));
             }
         }
-        if (masterContracts.length === 0) {
-            throw new Error(`Shoonya SearchScrip returned no NIFTY option contracts${searchErrors.length ? `: ${searchErrors.join('; ')}` : ''}`);
-        }
         const uniqueContracts = Array.from(new Map(masterContracts
             .filter(contract => contract.token && contract.tsym)
             .map(contract => [String(contract.token), contract])).values());
-        const futureExpiries = Array.from(new Set(uniqueContracts
-            .map(getContractExpiry)
-            .filter((expiry): expiry is string => Boolean(expiry))
-            .filter(expiry => Date.parse(`${expiry}T15:30:00+05:30`) > now)))
-            .sort();
-        const expiryKey = futureExpiries[0];
-        if (!expiryKey) throw new Error('Shoonya contract master has no unexpired NIFTY option expiry');
-        const expiry = formatNseDate(new Date(`${expiryKey}T00:00:00.000Z`));
         const anchorContract = uniqueContracts
             .filter(contract => contractMatchesExpiry(contract, expiryKey)
                 && (!contract.exch || contract.exch === 'NFO')
-                && getContractOptionType(contract) === 'CE'
+                && getContractOptionType(contract) !== null
                 && isPositive(getContractStrike(contract))
                 && Boolean(contract.token && contract.tsym))
             .sort((a, b) => Math.abs(getContractStrike(a) - spot) - Math.abs(getContractStrike(b) - spot))[0];
-        if (!anchorContract?.tsym) {
-            throw new Error(`Shoonya NIFTY option contract search returned no call anchor for expiry ${expiry}`);
+        const anchorStrike = anchorContract
+            ? getContractStrike(anchorContract)
+            : uniqueContracts
+                .map(getContractStrike)
+                .filter(isPositive)
+                .sort((a, b) => Math.abs(a - spot) - Math.abs(b - spot))[0];
+        if (!isPositive(anchorStrike)) {
+            throw new Error('Shoonya contract master returned no NIFTY option strikes to seed the configured weekly expiry');
         }
-        const anchorStrike = getContractStrike(anchorContract);
-        const chain = await shoonya.getOptionChain('NFO', anchorContract.tsym, anchorStrike, 15) as IronCondorContract[];
+        const anchorSymbol = anchorContract?.tsym || `NIFTY${brokerExpiry(expiry)}C${anchorStrike}`;
+        if (!anchorContract) {
+            await db.addNiftyIronCondorLog(
+                expiryKey,
+                'warning',
+                `Shoonya SearchScrip did not return a ${expiry} option seed; using a generated chain seed${searchErrors.length ? `: ${searchErrors.join('; ')}` : ''}`
+            );
+        }
+        const chain = await shoonya.getOptionChain('NFO', anchorSymbol, anchorStrike, 15) as IronCondorContract[];
         if (!Array.isArray(chain) || chain.length === 0) throw new Error('Shoonya returned an empty NIFTY option chain');
         const years = expiryYears(`${expiryKey}T10:00:00.000Z`, now);
         const modelCandidates: Array<{ contract: IronCondorContract; candidate: OptionCandidate }> = [];
